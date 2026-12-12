@@ -306,6 +306,10 @@
         });
         challengeMenu.append($("<div class='item'>").attr("data-value", "__add__").text("Add DNS Challenge Profile"));
         $("#dnsChallengeProfile").dropdown("refresh");
+        var selectedChallengeID = $("#dnsChallengeProfile").dropdown("get value");
+        if (selectedChallengeID && !dnsProfiles.some(function(p){ return p.id === selectedChallengeID; })) {
+          $("#dnsChallengeProfile").dropdown("set selected", "");
+        }
 
         var managerMenu = $("#dnsProfileManagerList").empty();
         managerMenu.append($("<div class='item'>").attr("data-value", "").text("Select a DNS Challenge Profile"));
@@ -998,7 +1002,7 @@
     function toggleDnsChallenge(){
       var selected = $("#dnsChallengeProfile").dropdown("get value");
       if (selected === "__add__") { openDNSChallengeProfileEditor(); }
-      else { $(".dnsChallengeOnly").hide(); }
+      else { $(".dnsChallengeOptions").toggle(selected !== ""); }
     }
 
     //Grab the longest common suffix of all domains
