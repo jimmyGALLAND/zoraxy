@@ -197,7 +197,11 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 	// Load certificate info from JSON file
 	certInfo, err := LoadCertInfoJSON(fmt.Sprintf("./conf/certs/%s.json", certificateName))
 	if err == nil {
-		useDNS = dnsProfileID != ""
+		if dnsProfileID != "" {
+			useDNS = true
+		} else {
+			useDNS = certInfo.UseDNS
+		}
 		if dnsServers == "" && certInfo.DNSServers != nil && len(certInfo.DNSServers) > 0 {
 			dnsServers = strings.Join(certInfo.DNSServers, ",")
 		}
