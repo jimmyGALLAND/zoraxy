@@ -1208,9 +1208,18 @@ func dnsProfileCredentialsKey(id string) string { return "dns_profile_" + id + "
 func dnsProfileProviderKey(id string) string { return "dns_profile_" + id + "_provider" }
 
 func (a *AutoRenewer) migrateLegacyDNSProfiles() bool {
-	if a.AcmeHandler == nil || a.AcmeHandler.Database == nil || !a.AcmeHandler.Database.TableExists("acme") { return false }
-	if a.RenewerConfig.DNSChallengeAssignments == nil { a.RenewerConfig.DNSChallengeAssignments = map[string]string{} }
 	changed := false
+	if a.RenewerConfig.DNSChallengeAssignments == nil {
+		a.RenewerConfig.DNSChallengeAssignments = map[string]string{}
+		changed = true
+	}
+	for filename, profileID := range a.RenewerConfig.DNSChallengeAssignments {
+		if !a.hasCertificateKeyPair(filename) || (profileID != "http" && func() bool { _, ok := a.dnsChallengeProfileByID(profileID); return !ok }()) {
+			delete(a.RenewerConfig.DNSChallengeAssignments, filename)
+			changed = true
+		}
+	}
+	if a.AcmeHandler == nil || a.AcmeHandler.Database == nil || !a.AcmeHandler.Database.TableExists("acme") { return changed }
 	entries, err := os.ReadDir(a.CertFolder)
 	if err != nil { return false }
 	for _, entry := range entries {
