@@ -436,6 +436,35 @@ func (a *AutoRenewer) RemoveCertificateAssignment(filename string) error {
 	return a.saveRenewConfigToFile()
 }
 
+// AssignCertificateProfiles records the ACME and DNS challenge profiles
+// selected when a new certificate has been successfully issued.
+func (a *AutoRenewer) AssignCertificateProfiles(filename, authorityID, dnsProfileID string) error {
+	filename = strings.TrimSpace(filename)
+	if filename == "" || filepath.Base(filename) != filename {
+		return errors.New("Invalid certificate filename")
+	}
+	if authorityID != "" {
+		if _, ok := a.certificateAuthorityByID(authorityID); !ok {
+			return errors.New("Certificate authority not found")
+		}
+		if a.RenewerConfig.CertificateAuthorityAssignments == nil {
+			a.RenewerConfig.CertificateAuthorityAssignments = map[string]string{}
+		}
+		a.RenewerConfig.CertificateAuthorityAssignments[filename] = authorityID
+	}
+	if dnsProfileID == "" { dnsProfileID = "http" }
+	if dnsProfileID != "http" {
+		if _, ok := a.dnsChallengeProfileByID(dnsProfileID); !ok {
+			return errors.New("DNS challenge profile not found")
+		}
+	}
+	if a.RenewerConfig.DNSChallengeAssignments == nil {
+		a.RenewerConfig.DNSChallengeAssignments = map[string]string{}
+	}
+	a.RenewerConfig.DNSChallengeAssignments[filename] = dnsProfileID
+	return a.saveRenewConfigToFile()
+}
+
 // CertificateAuthorityFor returns the explicit CA for a certificate, falling
 // back to the configured default profile.
 func (a *AutoRenewer) CertificateAuthorityFor(filename string) CertificateAuthority {
