@@ -22,9 +22,9 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"mime"
 	"path"
 	"path/filepath"
-	"mime"
 	"strconv"
 	"strings"
 	"time"
@@ -658,7 +658,7 @@ func (ar *AuthRouter) customFolder() string {
 // setCustomPageSecurityHeaders limits resources embedded by an overridden page
 // to the dedicated custom asset endpoint. Same-origin connections remain
 // available for the SSO JSON APIs used by the pages.
-func (ar *AuthRouter) setCustomPageSecurityHeaders(w http.ResponseWriter, filename string) {
+func (ar *AuthRouter) setCustomPageSecurityHeaders(w http.ResponseWriter, r *http.Request, filename string) {
 	if ar == nil || ar.Options == nil {
 		return
 	}
@@ -672,15 +672,20 @@ func (ar *AuthRouter) setCustomPageSecurityHeaders(w http.ResponseWriter, filena
 		return
 	}
 
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	customAssets := scheme + "://" + r.Host + CUSTOM_ASSET_PATH
 	w.Header().Set("Content-Security-Policy",
 		"default-src 'none'; "+
 			"base-uri 'self'; "+
 			"form-action 'self'; "+
-			"script-src 'unsafe-inline' /assets/custom/; "+
-			"style-src 'unsafe-inline' /assets/custom/; "+
-			"img-src data: /assets/custom/; "+
-			"font-src /assets/custom/; "+
-			"media-src /assets/custom/; "+
+			"script-src 'unsafe-inline' "+customAssets+"; "+
+			"style-src 'unsafe-inline' "+customAssets+"; "+
+			"img-src data: "+customAssets+"; "+
+			"font-src "+customAssets+"; "+
+			"media-src "+customAssets+"; "+
 			"connect-src 'self'; "+
 			"object-src 'none'; "+
 			"frame-src 'none'")
@@ -703,7 +708,7 @@ func (ar *AuthRouter) ServeCustomAsset(w http.ResponseWriter, r *http.Request) {
 	}
 
 	rawRel := strings.TrimPrefix(r.URL.Path, CUSTOM_ASSET_PATH)
-	if rawRel == "" || strings.Contains(rawRel, "\\\\") {
+	if rawRel == "" || strings.Contains(rawRel, "\\") {
 		http.NotFound(w, r)
 		return
 	}
