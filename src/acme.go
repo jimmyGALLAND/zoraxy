@@ -152,25 +152,45 @@ func acmeDeregisterSpecialRoutingRule() {
 
 // This function check if the renew setup is satisfied. If not, toggle them automatically
 func AcmeCheckAndHandleRenewCertificate(w http.ResponseWriter, r *http.Request) {
-	// For an existing certificate, use its server-side CA assignment rather
-	// than trusting the authority selected (or omitted) by the client.
+	// Resolve both profile selections server-side. Existing certificates always
+	// use their stored assignments; new certificates use the profile IDs chosen
+	// in the ACME wizard.
+	requestedFilename := ""
+	existingCertificate := false
 	if err := r.ParseForm(); err == nil && acmeAutoRenewer != nil {
-		if filename := strings.ReplaceAll(r.Form.Get("filename"), "*", "_"); filename != "" {
-			if _, err := os.Stat("./conf/certs/" + filename + ".pem"); err == nil {
-				authority := acmeAutoRenewer.CertificateAuthorityFor(filename)
-				if authority.ID != "" {
-					r.Form.Set("ca", authority.Type)
-					r.Form.Set("caURL", authority.URL)
-					r.Form.Set("skipTLS", strconv.FormatBool(authority.SkipTLS))
-					r.Form.Set("email", authority.Email)
-					r.Form.Set("caProfile", authority.ID)
-				}
-				r.Form.Set("dnsProfile", acmeAutoRenewer.RenewerConfig.DNSChallengeAssignments[filename])
-			}
+		requestedFilename = strings.ReplaceAll(r.Form.Get("filename"), "*", "_")
+		if requestedFilename != "" {
+			_, pemErr := os.Stat("./conf/certs/" + requestedFilename + ".pem")
+			_, keyErr := os.Stat("./conf/certs/" + requestedFilename + ".key")
+			existingCertificate = pemErr == nil && keyErr == nil
 		}
-		// Validate a requested DNS profile server-side and pass only its stable ID
-		// and non-secret resolver settings to the ACME handler.
-		if dnsProfileID := r.Form.Get("dnsProfile"); dnsProfileID != "" && dnsProfileID != "http" {
+		if existingCertificate {
+			authority := acmeAutoRenewer.CertificateAuthorityFor(requestedFilename)
+			if authority.ID != "" {
+				r.Form.Set("ca", authority.Type)
+				r.Form.Set("caURL", authority.URL)
+				r.Form.Set("skipTLS", strconv.FormatBool(authority.SkipTLS))
+				r.Form.Set("email", authority.Email)
+				r.Form.Set("caProfile", authority.ID)
+			}
+			r.Form.Set("dnsProfile", acmeAutoRenewer.RenewerConfig.DNSChallengeAssignments[requestedFilename])
+		} else if caProfileID := r.Form.Get("caProfile"); caProfileID != "" {
+			var selectedAuthority *acme.CertificateAuthority
+			for i := range acmeAutoRenewer.RenewerConfig.CertificateAuthorities {
+				profile := &acmeAutoRenewer.RenewerConfig.CertificateAuthorities[i]
+				if profile.ID == caProfileID { selectedAuthority = profile; break }
+			}
+			if selectedAuthority == nil {
+				utils.SendErrorResponse(w, "Certificate authority profile not found")
+				return
+			}
+			r.Form.Set("ca", selectedAuthority.Type)
+			r.Form.Set("caURL", selectedAuthority.URL)
+			r.Form.Set("skipTLS", strconv.FormatBool(selectedAuthority.SkipTLS))
+			r.Form.Set("email", selectedAuthority.Email)
+		}
+		dnsProfileID := r.Form.Get("dnsProfile")
+		if dnsProfileID != "" && dnsProfileID != "http" {
 			profile, ok := acmeAutoRenewer.DNSChallengeProfileFor(dnsProfileID)
 			if !ok {
 				utils.SendErrorResponse(w, "DNS challenge profile not found")
@@ -180,6 +200,14 @@ func AcmeCheckAndHandleRenewCertificate(w http.ResponseWriter, r *http.Request) 
 			r.Form.Set("dnsServers", profile.DNSServers)
 		} else if dnsProfileID == "http" {
 			r.Form.Set("dns", "false")
+		} else if existingCertificate {
+			// Preserve legacy per-certificate DNS settings when no profile
+			// association exists yet.
+			if info, err := acme.LoadCertInfoJSON("./conf/certs/" + requestedFilename + ".json"); err == nil && info.UseDNS {
+				r.Form.Set("dns", "true")
+			} else {
+				r.Form.Set("dns", "false")
+			}
 		} else {
 			r.Form.Set("dns", "false")
 		}
@@ -223,6 +251,18 @@ func AcmeCheckAndHandleRenewCertificate(w http.ResponseWriter, r *http.Request) 
 
 	// Pass over to the acmeHandler to deal with the communication
 	acmeHandler.HandleRenewCertificate(w, r)
+
+	// Store profile associations only after a new certificate keypair was
+	// successfully written. This avoids dangling assignments on failed orders.
+	if !existingCertificate && requestedFilename != "" && acmeAutoRenewer != nil {
+		_, pemErr := os.Stat("./conf/certs/" + requestedFilename + ".pem")
+		_, keyErr := os.Stat("./conf/certs/" + requestedFilename + ".key")
+		if pemErr == nil && keyErr == nil {
+			if err := acmeAutoRenewer.AssignCertificateProfiles(requestedFilename, r.Form.Get("caProfile"), r.Form.Get("dnsProfile")); err != nil {
+				SystemWideLogger.PrintAndLog("ACME", "Failed to save certificate profile assignments", err)
+			}
+		}
+	}
 
 	// Update the TLS cert store buffer
 	tlsCertManager.UpdateLoadedCertList()
