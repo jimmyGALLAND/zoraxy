@@ -5,14 +5,14 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
-	"net/http"
+	"github.com/pquerna/otp/totp"
 	"html"
+	"imuslab.com/zoraxy/mod/netutils"
+	"net/http"
 	"net/url"
 	"strings"
 	"sync"
 	"time"
-	"github.com/pquerna/otp/totp"
-	"imuslab.com/zoraxy/mod/netutils"
 )
 
 // validateTOTPCode is a thin wrapper so that gateway.go can validate
@@ -78,7 +78,7 @@ func NewGatewayServer(router *AuthRouter) *GatewayServer {
 		}
 		gs.router.ServeBrandingAsset(w, r, assetKey)
 	})
-	
+
 	mux.HandleFunc(CUSTOM_ASSET_PATH, gs.router.ServeCustomAsset)
 	mux.HandleFunc("/login", gs.handleLogin)
 	mux.HandleFunc("/logout", gs.handleLogout)
@@ -219,8 +219,8 @@ func (gs *GatewayServer) handleAuthPage(w http.ResponseWriter, r *http.Request) 
 	// Check if the user already has a valid session cookie in the SSO portal
 	// if yes, grant access without showing the login page and directly redirect to the original
 	// request domain set session URL with a one-time validation code
-	authenticated, username := gs.router.RequestIsAuthenticatedInSSO(w, r)
-	if authenticated {
+	ssoUser := gs.router.getSSOSessionUser(r)
+	if ssoUser != nil {
 		redirectURL := r.URL.Query().Get("redirect")
 		if redirectURL == "" {
 			// Default to the user portal when the gateway is opened directly.
@@ -253,14 +253,14 @@ func (gs *GatewayServer) handleAuthPage(w http.ResponseWriter, r *http.Request) 
 		if cookieErr == nil && cookie.Value != "" {
 			if sessionData, exists := gs.router.gatewaySessionStore.Load(cookie.Value); exists {
 				if currentSession, ok := sessionData.(*GatewaySession); ok && currentSession != nil &&
-					strings.EqualFold(currentSession.Username, username) && time.Now().Before(currentSession.Expiry) {
-					if _, userErr := gs.router.getUserByUsername(username); userErr == nil {
+					currentSession.UserID == ssoUser.ID && time.Now().Before(currentSession.Expiry) {
+					if _, userErr := gs.router.resolveSessionUser(currentSession.Username, currentSession.UserID); userErr == nil {
 						sessionStillActive = true
 					}
 				}
 			}
 		}
-		if sessionStillActive && gs.router.ValidateUserAccessToHost(username, host) {
+		if sessionStillActive && gs.router.ValidateUserAccessToHost(ssoUser.Username, host) {
 			// Renew the gateway session expiry time since the user is actively using it
 			rememberMe := false
 			cookie, cookieErr := r.Cookie(gs.router.Options.CookieName)
@@ -275,19 +275,16 @@ func (gs *GatewayServer) handleAuthPage(w http.ResponseWriter, r *http.Request) 
 						if rememberMe {
 							renewDuration = gs.router.Options.CookieDurationRememberMe
 						}
-						newExpiry := time.Now().Add(time.Duration(renewDuration) * time.Second)
-						// Store a new immutable value instead of mutating the shared session
-						// pointer, which may be read concurrently by authentication checks.
-						gs.router.gatewaySessionStore.Store(cookie.Value, &GatewaySession{
-							Username:   gatewaySession.Username,
-							Expiry:     newExpiry,
-							RememberMe: gatewaySession.RememberMe,
-						})
+						// Update an immutable copy through the write-through helper so UserID
+						// and RememberMe survive renewal and persistence stays in sync.
+						renewed := *gatewaySession
+						renewed.Expiry = time.Now().Add(time.Duration(renewDuration) * time.Second)
+						gs.router.replaceGatewaySession(cookie.Value, gatewaySession, &renewed)
 					}
 				}
 			}
 
-			sessionId := gs.router.generateValidationCodeForSession(username)
+			sessionId := gs.router.generateValidationCodeForUser(ssoUser)
 			// Parse the redirect target so we can build the session-set URL on the target host.
 			parsedTarget, parseErr := url.Parse(redirectURL)
 			if parseErr == nil && parsedTarget.Host != "" {
@@ -505,10 +502,11 @@ func (gs *GatewayServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 	expiryTime := time.Now().Add(time.Duration(cookieDuration) * time.Second)
 	gatewaySession := &GatewaySession{
 		Username:   u.Username,
+		UserID:     u.ID,
 		Expiry:     expiryTime,
 		RememberMe: rememberMe,
 	}
-	gs.router.gatewaySessionStore.Store(sessionToken, gatewaySession)
+	gs.router.storeGatewaySession(sessionToken, gatewaySession)
 
 	// Set the gateway cookie
 	http.SetCookie(w, &http.Cookie{
@@ -523,7 +521,7 @@ func (gs *GatewayServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 
 	// Schedule automatic removal from the store when the cookie expires
 	time.AfterFunc(time.Duration(cookieDuration)*time.Second, func() {
-		gs.router.gatewaySessionStore.Delete(sessionToken)
+		gs.router.removeGatewaySession(sessionToken)
 	})
 
 	// Direct login: user accessed the gateway domain directly with no redirect target.
@@ -550,7 +548,7 @@ func (gs *GatewayServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	sessionId := gs.router.generateValidationCodeForSession(u.Username)
+	sessionId := gs.router.generateValidationCodeForUser(u)
 	hostWithPort := host
 	if port != "" {
 		hostWithPort = host + ":" + port
@@ -617,9 +615,9 @@ func (gs *GatewayServer) handleLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Get the current user's username from their session
-	authenticated, username := gs.router.RequestIsAuthenticatedInSSO(w, r)
-	if !authenticated || username == "" {
+	// Get the current user from their session
+	ssoUser := gs.router.getSSOSessionUser(r)
+	if ssoUser == nil {
 		// No valid session to logout from
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusUnauthorized)
@@ -630,8 +628,11 @@ func (gs *GatewayServer) handleLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Invalidate every active session and pending authentication handoff for this user.
-	gs.router.invalidateUserSessions(username)
+	// Revoke all gateway, browser and pending authentication sessions. The
+	// username-based invalidation also clears OIDC/TOTP state; the ID-based
+	// cleanup covers sessions created after account renames.
+	gs.router.invalidateUserSessions(ssoUser.Username)
+	gs.router.deleteAllSessionsOfUser(ssoUser.ID)
 
 	// Expire the cookie in the current browser
 	isSecure := r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")
@@ -751,13 +752,14 @@ func (gs *GatewayServer) handleTOTPVerify(w http.ResponseWriter, r *http.Request
 
 	sessionToken := gs.router.generateSessionToken()
 	expiryTime := time.Now().Add(time.Duration(cookieDuration) * time.Second)
-	gs.router.gatewaySessionStore.Store(sessionToken, &GatewaySession{
+	gs.router.storeGatewaySession(sessionToken, &GatewaySession{
 		Username:   u.Username,
+		UserID:     u.ID,
 		Expiry:     expiryTime,
 		RememberMe: pending.RememberMe,
 	})
 	time.AfterFunc(time.Duration(cookieDuration)*time.Second, func() {
-		gs.router.gatewaySessionStore.Delete(sessionToken)
+		gs.router.removeGatewaySession(sessionToken)
 	})
 
 	http.SetCookie(w, &http.Cookie{
@@ -792,7 +794,7 @@ func (gs *GatewayServer) handleTOTPVerify(w http.ResponseWriter, r *http.Request
 		return
 	}
 
-	sessionId := gs.router.generateValidationCodeForSession(u.Username)
+	sessionId := gs.router.generateValidationCodeForUser(u)
 	hostWithPort := pending.Host
 	if pending.Port != "" {
 		hostWithPort = pending.Host + ":" + pending.Port
