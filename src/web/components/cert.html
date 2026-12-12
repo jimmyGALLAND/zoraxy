@@ -360,7 +360,12 @@
                         )
                         .join("");
 
-                    $("#certifiedDomainList").append(`<tr>
+                    let selectedAuthorityID = (certificateAuthorityConfig.assignments || {})[entry.Filename] || certificateAuthorityConfig.defaultAuthority || "";
+                    let selectedAuthority = (certificateAuthorityConfig.authorities || []).find(authority => authority.id === selectedAuthorityID);
+                    let selectedDNSProfileID = (certificateDNSConfig.assignments || {})[entry.Filename] || "";
+                    if (selectedDNSProfileID === "http") { selectedDNSProfileID = ""; }
+                    let selectedDNSProfile = (certificateDNSConfig.profiles || []).find(profile => profile.id === selectedDNSProfileID);
+                    let certificateRow = $(`<tr>
                         <td>
                             <a style="cursor: pointer;"
                             title="Download certificate"
@@ -373,20 +378,31 @@
                             ${entry.ExpireDate} (${!isExpired ? entry.RemainingDays + " days left" : "Expired"})
                         </td>
                         <td>
-                            <select class="ui compact dropdown" onchange="assignCertificateAuthority('${entry.Filename}', this.value);">
-                                ${(certificateAuthorityConfig.authorities || []).map(authority =>
-                                    '<option value="' + authority.id + '" ' + (((certificateAuthorityConfig.assignments || {})[entry.Filename] || certificateAuthorityConfig.defaultAuthority) === authority.id ? 'selected' : '') + '>' + authority.name + '</option>'
-                                ).join("")}
-                            </select>
+                            <div class="ui compact selection dropdown certificate-profile-dropdown certificate-ca-dropdown">
+                                <input type="hidden" value="${escapeCertificateHTML(selectedAuthorityID)}">
+                                <i class="dropdown icon"></i>
+                                <div class="text">${escapeCertificateHTML(selectedAuthority ? selectedAuthority.name : "Select ACME Server")}</div>
+                                <div class="menu">
+                                    ${(certificateAuthorityConfig.authorities || []).map(authority =>
+                                        '<div class="item" data-value="' + escapeCertificateHTML(authority.id) + '">' + escapeCertificateHTML(authority.name) + '</div>'
+                                    ).join("")}
+                                    <div class="item disabled">Add Custom ACME Server from the ACME Client page</div>
+                                </div>
+                            </div>
                         </td>
                         <td>${entry.IsFallback ? "<i class='green check icon'></i>" : ""}</td>
                         <td>
-                            <select class="ui compact dropdown" onchange="assignCertificateDNSProfile('${escapeCertificateHTML(entry.Filename)}', this.value);">
-                                <option value="">HTTP Challenge</option>
-                                ${(certificateDNSConfig.profiles || []).map(profile =>
-                                    '<option value="' + escapeCertificateHTML(profile.id) + '" ' + ((certificateDNSConfig.assignments || {})[entry.Filename] === profile.id ? 'selected' : '') + '>' + escapeCertificateHTML(profile.name) + '</option>'
-                                ).join("")}
-                            </select>
+                            <div class="ui compact selection dropdown certificate-profile-dropdown certificate-dns-dropdown">
+                                <input type="hidden" value="${escapeCertificateHTML(selectedDNSProfileID)}">
+                                <i class="dropdown icon"></i>
+                                <div class="text">${escapeCertificateHTML(selectedDNSProfile ? selectedDNSProfile.name : "HTTP Challenge")}</div>
+                                <div class="menu">
+                                    <div class="item" data-value="">HTTP Challenge</div>
+                                    ${(certificateDNSConfig.profiles || []).map(profile =>
+                                        '<div class="item" data-value="' + escapeCertificateHTML(profile.id) + '">' + escapeCertificateHTML(profile.name) + '</div>'
+                                    ).join("")}
+                                </div>
+                            </div>
                         </td>
                         <td>
                             <button title="Set as Default / Fallback Certificate"
@@ -406,6 +422,13 @@
                             </button>
                         </td>
                     </tr>`);
+                    certificateRow.find(".certificate-ca-dropdown").dropdown({
+                        onChange: function(value) { assignCertificateAuthority(entry.Filename, value); }
+                    });
+                    certificateRow.find(".certificate-dns-dropdown").dropdown({
+                        onChange: function(value) { assignCertificateDNSProfile(entry.Filename, value); }
+                    });
+                    $("#certifiedDomainList").append(certificateRow);
                 });
 
                 if (data.length == 0) {
