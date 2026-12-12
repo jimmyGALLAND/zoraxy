@@ -351,6 +351,7 @@
           var savedID = response.id;
           resetDNSChallengeProfileEditor();
           loadDNSChallengeProfiles(savedID);
+          if (parent.initManagedDomainCertificateList) { parent.initManagedDomainCertificateList(); }
           parent.msgbox("DNS Challenge Profile saved");
         },
         error: function() { parent.msgbox("Failed to save DNS Challenge Profile", false); }
@@ -366,6 +367,7 @@
         success: function(response) {
           if (response.error) { parent.msgbox(response.error, false, 7000); return; }
           loadDNSChallengeProfiles();
+          if (parent.initManagedDomainCertificateList) { parent.initManagedDomainCertificateList(); }
         }
       });
     }
