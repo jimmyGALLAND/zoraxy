@@ -179,6 +179,27 @@ func handleSetTlsCipherProfile(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// handleCertRemove deletes a certificate and its ACME renewal metadata and
+// removes the corresponding profile assignment.
+func handleCertRemove(w http.ResponseWriter, r *http.Request) {
+	domain, err := utils.PostPara(r, "domain")
+	if err != nil {
+		utils.SendErrorResponse(w, "invalid domain given")
+		return
+	}
+	if err := tlsCertManager.RemoveCert(domain); err != nil {
+		utils.SendErrorResponse(w, err.Error())
+		return
+	}
+	if acmeAutoRenewer != nil {
+		if err := acmeAutoRenewer.RemoveCertificateAssignment(domain); err != nil {
+			utils.SendErrorResponse(w, "certificate deleted, but failed to update ACME assignment: "+err.Error())
+			return
+		}
+	}
+	utils.SendOK(w)
+}
+
 func handleCertTryResolve(w http.ResponseWriter, r *http.Request) {
 	// get the domain
 	domain, err := utils.GetPara(r, "domain")

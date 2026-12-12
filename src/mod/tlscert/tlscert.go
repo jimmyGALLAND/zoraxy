@@ -364,6 +364,13 @@ func (m *Manager) RemoveCert(domain string) error {
 		}
 	}
 
+	// ACME issuance stores renewal settings beside the certificate key pair.
+	// Remove that metadata only after the certificate files were removed.
+	metadataPath := filepath.Join(m.CertStore, domain+".json")
+	if err := os.Remove(metadataPath); err != nil && !os.IsNotExist(err) {
+		return err
+	}
+
 	//Update the cert list
 	m.UpdateLoadedCertList()
 	return nil
