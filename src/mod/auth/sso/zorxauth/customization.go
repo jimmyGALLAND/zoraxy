@@ -20,11 +20,11 @@ import (
 	"encoding/json"
 	"html"
 	"io"
-	"log"
 	"net/http"
 	"os"
 	"path"
 	"path/filepath"
+	"mime"
 	"strconv"
 	"strings"
 	"time"
@@ -638,11 +638,13 @@ func (ar *AuthRouter) HandleCustomizationReset(w http.ResponseWriter, r *http.Re
 	utils.SendOK(w)
 }
 
-// Only these extensions can be served. HTML and JS are deliberately excluded.
+// Only static resource types are served from custom/assets. HTML pages are
+// loaded separately from custom/pages and can never be requested as assets.
 var customAssetTypes = map[string]bool{
 	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true,
 	".svg": true, ".ico": true, ".css": true, ".woff": true, ".woff2": true,
-	".pdf": true, ".txt": true, ".zip": true, ".js": true,
+	".ttf": true, ".otf": true, ".eot": true, ".pdf": true, ".txt": true,
+	".zip": true, ".js": true, ".mjs": true,
 }
 
 func (ar *AuthRouter) customFolder() string {
@@ -653,28 +655,66 @@ func (ar *AuthRouter) customFolder() string {
 	return filepath.Join(base, "custom", "assets")
 }
 
-// ServeCustomAsset serves static files placed in the custom folder.
-func (ar *AuthRouter) ServeCustomAsset(w http.ResponseWriter, r *http.Request) {
-  
-	log.Println("custom asset:", r.URL.Path, "-> folder:", ar.customFolder())
-  
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
-		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+// setCustomPageSecurityHeaders limits resources embedded by an overridden page
+// to the dedicated custom asset endpoint. Same-origin connections remain
+// available for the SSO JSON APIs used by the pages.
+func (ar *AuthRouter) setCustomPageSecurityHeaders(w http.ResponseWriter, filename string) {
+	if ar == nil || ar.Options == nil {
+		return
+	}
+	base := ar.Options.ConfigFolderPath
+	if base == "" {
+		base = "./conf/sso/zorxauth"
+	}
+	pagePath := filepath.Join(base, "custom", "pages", filepath.Base(filename))
+	info, err := os.Stat(pagePath)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 		return
 	}
 
-	rel := path.Clean("/" + strings.TrimPrefix(r.URL.Path, CUSTOM_ASSET_PATH))
-	if rel == "/" {
+	w.Header().Set("Content-Security-Policy",
+		"default-src 'none'; "+
+			"base-uri 'self'; "+
+			"form-action 'self'; "+
+			"script-src 'unsafe-inline' /assets/custom/; "+
+			"style-src 'unsafe-inline' /assets/custom/; "+
+			"img-src data: /assets/custom/; "+
+			"font-src /assets/custom/; "+
+			"media-src /assets/custom/; "+
+			"connect-src 'self'; "+
+			"object-src 'none'; "+
+			"frame-src 'none'")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "same-origin")
+}
+
+// ServeCustomAsset is the only HTTP entry point for files stored in custom/assets.
+// It rejects traversal before cleaning the path, resolves symlinks, and verifies
+// the final target remains inside the assets directory.
+func (ar *AuthRouter) ServeCustomAsset(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !strings.HasPrefix(r.URL.Path, CUSTOM_ASSET_PATH) {
 		http.NotFound(w, r)
 		return
 	}
-	// Refuse hidden files and folders (.git, .env, ...)
-	for _, part := range strings.Split(rel, "/") {
-		if strings.HasPrefix(part, ".") {
+
+	rawRel := strings.TrimPrefix(r.URL.Path, CUSTOM_ASSET_PATH)
+	if rawRel == "" || strings.Contains(rawRel, "\\\\") {
+		http.NotFound(w, r)
+		return
+	}
+	for _, part := range strings.Split(rawRel, "/") {
+		if part == "" || part == "." || part == ".." || strings.HasPrefix(part, ".") {
 			http.NotFound(w, r)
 			return
 		}
 	}
+
+	rel := path.Clean(rawRel)
 	ext := strings.ToLower(path.Ext(rel))
 	if !customAssetTypes[ext] {
 		http.NotFound(w, r)
@@ -687,29 +727,40 @@ func (ar *AuthRouter) ServeCustomAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	full, err := filepath.EvalSymlinks(filepath.Join(folder, filepath.FromSlash(rel)))
-	if err != nil || !strings.HasPrefix(full, folder+string(filepath.Separator)) {
+	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	if info, err := os.Stat(full); err != nil || info.IsDir() {
+	relative, err := filepath.Rel(folder, full)
+	if err != nil || relative == "." || relative == ".." ||
+		strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		http.NotFound(w, r)
+		return
+	}
+	info, err := os.Stat(full)
+	if err != nil || !info.Mode().IsRegular() {
 		http.NotFound(w, r)
 		return
 	}
 
+	contentType := mime.TypeByExtension(ext)
+	switch ext {
+	case ".css":
+		contentType = "text/css; charset=utf-8"
+	case ".js", ".mjs":
+		contentType = "text/javascript; charset=utf-8"
+	case ".svg":
+		contentType = "image/svg+xml"
+	case ".txt":
+		contentType = "text/plain; charset=utf-8"
+	}
+	if contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
-	if ext == ".svg" {
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox")
+	if ext == ".zip" {
+		w.Header().Set("Content-Disposition", "attachment")
 	}
-	if ext == ".zip" || ext == ".pdf" {
-		// Let the browser decide for PDF, force download for archives
-		if ext == ".zip" {
-			w.Header().Set("Content-Disposition", "attachment")
-		}
-	}
-    if ext == ".js" {
-       w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
-    }
-
 	http.ServeFile(w, r, full)
 }
