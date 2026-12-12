@@ -2,6 +2,8 @@ package zorxauth
 
 import (
 	"net/http"
+	"os"
+	"strings"
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
@@ -132,5 +134,97 @@ func TestGatewayRoutesCustomAssets(t *testing.T) {
 
 	if rec.Code != http.StatusOK {
 		t.Errorf("got status %d, want 200", rec.Code)
+	}
+}
+
+// TestHandleUserPortalUsesCustomTemplate verifies that user.html in the
+// configured ZorxAuth directory replaces the embedded page without changing
+// the user portal API or authentication flow.
+func TestHandleUserPortalUsesCustomTemplate(t *testing.T) {
+	ar, gs := newTestGateway(t)
+	ar.Options.ConfigFolderPath = t.TempDir()
+	customPage := "<!doctype html><title>Portail personnalisé</title>"
+	if err := os.WriteFile(filepath.Join(ar.Options.ConfigFolderPath, "user.html"), []byte(customPage), 0600); err != nil {
+		t.Fatalf("unable to write custom user page: %v", err)
+	}
+
+	const token = "user-portal-test-session"
+	ar.gatewaySessionStore.Store(token, &GatewaySession{Username: "alice", Expiry: time.Now().Add(time.Hour)})
+	req := httptest.NewRequest(http.MethodGet, "/user", nil)
+	req.AddCookie(&http.Cookie{Name: ar.Options.CookieName, Value: token})
+	rec := httptest.NewRecorder()
+
+	gs.handleUserPortal(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got status %d, want %d", rec.Code, http.StatusOK)
+	}
+	if got := rec.Body.String(); got != customPage {
+		t.Fatalf("got custom page %q, want %q", got, customPage)
+	}
+}
+
+// TestHandleUserPortalFallsBackToEmbeddedTemplate ensures the embedded
+// user.html remains the default when no override is installed.
+func TestHandleUserPortalFallsBackToEmbeddedTemplate(t *testing.T) {
+	ar, gs := newTestGateway(t)
+	ar.Options.ConfigFolderPath = t.TempDir()
+
+	const token = "user-portal-fallback-session"
+	ar.gatewaySessionStore.Store(token, &GatewaySession{Username: "alice", Expiry: time.Now().Add(time.Hour)})
+	req := httptest.NewRequest(http.MethodGet, "/user", nil)
+	req.AddCookie(&http.Cookie{Name: ar.Options.CookieName, Value: token})
+	rec := httptest.NewRecorder()
+
+	gs.handleUserPortal(rec, req)
+
+	if got := rec.Body.String(); got != string(userPortalHTML) {
+		t.Fatal("expected the unchanged embedded user portal page when no override exists")
+	}
+}
+
+// TestHandleLogoutUsesCustomTemplate verifies the existing logout template
+// override and confirms that the username placeholder is still escaped.
+func TestHandleLogoutUsesCustomTemplate(t *testing.T) {
+	ar, gs := newTestGateway(t)
+	ar.Options.ConfigFolderPath = t.TempDir()
+	customPage := "<p>Déconnexion de {{username}}</p>"
+	if err := os.WriteFile(filepath.Join(ar.Options.ConfigFolderPath, "logout.html"), []byte(customPage), 0600); err != nil {
+		t.Fatalf("unable to write custom logout page: %v", err)
+	}
+
+	const token = "logout-test-session"
+	ar.gatewaySessionStore.Store(token, &GatewaySession{Username: "alice", Expiry: time.Now().Add(time.Hour)})
+	req := httptest.NewRequest(http.MethodGet, "/logout", nil)
+	req.AddCookie(&http.Cookie{Name: ar.Options.CookieName, Value: token})
+	rec := httptest.NewRecorder()
+
+	gs.handleLogout(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("got status %d, want %d", rec.Code, http.StatusOK)
+	}
+	if got, want := rec.Body.String(), "<p>Déconnexion de alice</p>"; got != want {
+		t.Fatalf("got custom logout page %q, want %q", got, want)
+	}
+}
+
+// TestHandleLogoutFallsBackToEmbeddedTemplate ensures the embedded logout page
+// remains the default when no override is installed.
+func TestHandleLogoutFallsBackToEmbeddedTemplate(t *testing.T) {
+	ar, gs := newTestGateway(t)
+	ar.Options.ConfigFolderPath = t.TempDir()
+
+	const token = "logout-fallback-session"
+	ar.gatewaySessionStore.Store(token, &GatewaySession{Username: "alice", Expiry: time.Now().Add(time.Hour)})
+	req := httptest.NewRequest(http.MethodGet, "/logout", nil)
+	req.AddCookie(&http.Cookie{Name: ar.Options.CookieName, Value: token})
+	rec := httptest.NewRecorder()
+
+	gs.handleLogout(rec, req)
+
+	want := strings.ReplaceAll(string(logoutHTML), "{{username}}", "alice")
+	if got := rec.Body.String(); got != want {
+		t.Fatal("expected the unchanged embedded logout page when no override exists")
 	}
 }

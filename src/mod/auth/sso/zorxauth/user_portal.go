@@ -32,7 +32,7 @@ func (gs *GatewayServer) handleUserPortal(w http.ResponseWriter, r *http.Request
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
-	w.Write(userPortalHTML)
+	w.Write(gs.router.loadPageTemplate("user.html", userPortalHTML))
 }
 
 // handleUserPortalAPI dispatches /user/api/* requests.
