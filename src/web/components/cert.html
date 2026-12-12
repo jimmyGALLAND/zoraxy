@@ -11,6 +11,18 @@
     #certifiedDomainList .ui.basic.button{
         margin-top: 0.1em;
     }
+
+    #certifiedDomainList .certificate-profile-dropdown {
+        min-width: 135px;
+        width: 100%;
+        white-space: nowrap;
+    }
+
+    #certifiedDomainList .certificate-profile-dropdown .menu {
+        max-height: 240px;
+        overflow-y: auto;
+    }
+
 </style>
 <script src="script/jsrsasign-all-min.js"></script>
 <div class="standardContainer">
@@ -386,7 +398,6 @@
                                     ${(certificateAuthorityConfig.authorities || []).map(authority =>
                                         '<div class="item" data-value="' + escapeCertificateHTML(authority.id) + '">' + escapeCertificateHTML(authority.name) + '</div>'
                                     ).join("")}
-                                    <div class="item disabled">Add Custom ACME Server from the ACME Client page</div>
                                 </div>
                             </div>
                         </td>
