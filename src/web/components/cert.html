@@ -438,8 +438,7 @@
                     initManagedDomainCertificateList();
                 } else {
                     certificateDNSConfig.assignments = certificateDNSConfig.assignments || {};
-                    if (profileID) { certificateDNSConfig.assignments[filename] = profileID; }
-                    else { delete certificateDNSConfig.assignments[filename]; }
+                    certificateDNSConfig.assignments[filename] = profileID || "http";
                 }
             },
             error: function() {
