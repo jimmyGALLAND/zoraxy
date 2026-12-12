@@ -92,6 +92,7 @@
                     <th>Filename</th>
                     <th>Last Update</th>
                     <th>Expire At</th>
+                    <th>Certificate Authority</th>
                     <th>Fallback</th>
                     <th>DNS Challenge</th>
                     <th class="no-sort" tourstep="defaultCertificate">Actions</th>
@@ -360,6 +361,13 @@
                         <td class="${isExpired ? "expired" : "valid"} certdate">
                             ${entry.ExpireDate} (${!isExpired ? entry.RemainingDays + " days left" : "Expired"})
                         </td>
+                        <td>
+                            <select class="ui compact dropdown" onchange="assignCertificateAuthority('${entry.Filename}', this.value);">
+                                ${(certificateAuthorityConfig.authorities || []).map(authority =>
+                                    '<option value="' + authority.id + '" ' + (((certificateAuthorityConfig.assignments || {})[entry.Filename] || certificateAuthorityConfig.defaultAuthority) === authority.id ? 'selected' : '') + '>' + authority.name + '</option>'
+                                ).join("")}
+                            </select>
+                        </td>
                         <td>${entry.IsFallback ? "<i class='green check icon'></i>" : ""}</td>
                         <td><i class="${entry.UseDNS ? "green check" : "red times"} icon"></i></td>
                         <td>
@@ -384,7 +392,7 @@
 
                 if (data.length == 0) {
                     $("#certifiedDomainList").append(`<tr>
-                        <td colspan="7">
+                        <td colspan="8">
                             <i class="ui times red circle icon"></i> No valid keypairs found
                         </td>
                     </tr>`);
@@ -392,7 +400,32 @@
             }
         });
     }
-    initManagedDomainCertificateList();
+    var certificateAuthorityConfig = { authorities: [], assignments: {}, defaultAuthority: "" };
+
+    function assignCertificateAuthority(filename, authorityID) {
+        $.cjax({
+            url: "/api/acme/autoRenew/ca",
+            method: "POST",
+            data: { action: "assign", filename: filename, id: authorityID },
+            success: function(response) {
+                if (response.error !== undefined) {
+                    msgbox(response.error, false, 5000);
+                    initManagedDomainCertificateList();
+                }
+            },
+            error: function() {
+                msgbox("Failed to update certificate authority", false, 5000);
+                initManagedDomainCertificateList();
+            }
+        });
+    }
+
+    $.get("/api/acme/autoRenew/ca", function(data) {
+        certificateAuthorityConfig = data || certificateAuthorityConfig;
+        initManagedDomainCertificateList();
+    }).fail(function() {
+        initManagedDomainCertificateList();
+    });
 
     function handleDomainUploadByKeypress(){
         handleDomainKeysUpload(function(){
