@@ -277,6 +277,7 @@
     let editingDNSProfileID = "";
     let dnsCredentialFormDirty = false;
     let suppressDNSProfileManagerChange = false;
+    let selectDNSProfileForNewCertificate = false;
 
     function loadACMEProfiles(selectedID) {
       $.get("/api/acme/autoRenew/ca", function(data) {
@@ -295,7 +296,7 @@
       });
     }
 
-    function loadDNSChallengeProfiles(selectedID) {
+    function loadDNSChallengeProfiles(selectedID, selectForCertificate = false) {
       $.get("/api/acme/autoRenew/dnsProfiles", function(data) {
         dnsProfiles = data.profiles || [];
 
@@ -307,7 +308,9 @@
         challengeMenu.append($("<div class='item'>").attr("data-value", "__add__").text("Add DNS Challenge Profile"));
         $("#dnsChallengeProfile").dropdown("refresh");
         var selectedChallengeID = $("#dnsChallengeProfile").dropdown("get value");
-        if (selectedChallengeID && dnsProfiles.some(function(p){ return p.id === selectedChallengeID; })) {
+        if (selectForCertificate && selectedID && dnsProfiles.some(function(p){ return p.id === selectedID; })) {
+          $("#dnsChallengeProfile").dropdown("set selected", selectedID);
+        } else if (selectedChallengeID && dnsProfiles.some(function(p){ return p.id === selectedChallengeID; })) {
           // Re-select the stable ID so a renamed profile gets its refreshed label.
           $("#dnsChallengeProfile").dropdown("set selected", selectedChallengeID);
         } else if (selectedChallengeID) {
@@ -352,7 +355,8 @@
       if (!dnsProfiles.length) { body.append("<tr><td colspan='4'>No DNS Challenge Profile configured</td></tr>"); }
     }
 
-    function openDNSChallengeProfileEditor() {
+    function openDNSChallengeProfileEditor(forCertificate = false) {
+      selectDNSProfileForNewCertificate = forCertificate === true;
       editingDNSProfileID = "";
       $("#dnsProfileName, #dnsInput").val("");
       $("#dnsProfileEditor").show();
@@ -377,6 +381,7 @@
       $("#dnsProviderAPIFields").empty();
       $("#dnsChallengeProfile").dropdown("set selected", "");
       $(".dnsChallengeOptions").hide();
+      selectDNSProfileForNewCertificate = false;
       dnsCredentialFormDirty = false;
     }
 
@@ -411,7 +416,9 @@
         success: function(response) {
           if (response.error) { parent.msgbox(response.error, false); return; }
           var savedID = response.id;
-          loadDNSChallengeProfiles(savedID);
+          var selectForCertificate = selectDNSProfileForNewCertificate;
+          selectDNSProfileForNewCertificate = false;
+          loadDNSChallengeProfiles(savedID, selectForCertificate);
           if (parent.initManagedDomainCertificateList) { parent.initManagedDomainCertificateList(); }
           parent.msgbox("DNS Challenge Profile saved");
         },
@@ -478,15 +485,16 @@
     $("#dnsChallengeProfile").dropdown({ onChange: function(value) {
       if (value === "__add__") {
         $("#dnsChallengeProfile").dropdown("set selected", "");
-        openDNSChallengeProfileEditor();
+        openDNSChallengeProfileEditor(true);
       } else {
+        selectDNSProfileForNewCertificate = false;
         $(".dnsChallengeOptions").toggle(value !== "");
       }
     }});
     $("#dnsProfileManagerSelect").dropdown({ onChange: function(value) {
       if (suppressDNSProfileManagerChange) { return; }
       if (value === "__add__") {
-        openDNSChallengeProfileEditor();
+        openDNSChallengeProfileEditor(false);
       } else if (value) {
         editDNSChallengeProfile(value);
       } else {
