@@ -297,17 +297,28 @@
     function loadDNSChallengeProfiles(selectedID) {
       $.get("/api/acme/autoRenew/dnsProfiles", function(data) {
         dnsProfiles = data.profiles || [];
-        var menu = $("#dnsChallengeProfileList").empty();
-        menu.append($("<div class='item'>").attr("data-value", "").text("HTTP Challenge"));
+
+        var challengeMenu = $("#dnsChallengeProfileList").empty();
+        challengeMenu.append($("<div class='item'>").attr("data-value", "").text("HTTP Challenge"));
         dnsProfiles.forEach(function(profile) {
-          menu.append($("<div class='item'>").attr("data-value", profile.id).text(profile.name));
+          challengeMenu.append($("<div class='item'>").attr("data-value", profile.id).text(profile.name));
         });
-        menu.append($("<div class='item'>").attr("data-value", "__add__").text("Add DNS Challenge Profile"));
+        challengeMenu.append($("<div class='item'>").attr("data-value", "__add__").text("Add DNS Challenge Profile"));
         $("#dnsChallengeProfile").dropdown("refresh");
+
+        var managerMenu = $("#dnsProfileManagerList").empty();
+        managerMenu.append($("<div class='item'>").attr("data-value", "").text("Select a DNS Challenge Profile"));
+        dnsProfiles.forEach(function(profile) {
+          managerMenu.append($("<div class='item'>").attr("data-value", profile.id).text(profile.name));
+        });
+        managerMenu.append($("<div class='item'>").attr("data-value", "__add__").text("Add DNS Challenge Profile"));
+        $("#dnsProfileManagerSelect").dropdown("refresh");
+
         if (selectedID && dnsProfiles.some(function(p){ return p.id === selectedID; })) {
-          $("#dnsChallengeProfile").dropdown("set selected", selectedID);
+          $("#dnsProfileManagerSelect").dropdown("set selected", selectedID);
+          editDNSChallengeProfile(selectedID);
         } else {
-          $("#dnsChallengeProfile").dropdown("set selected", "");
+          $("#dnsProfileManagerSelect").dropdown("set selected", "");
         }
         renderDNSChallengeProfiles();
       });
@@ -332,19 +343,26 @@
     function openDNSChallengeProfileEditor() {
       editingDNSProfileID = "";
       $("#dnsProfileName, #dnsInput").val("");
-      $(".dnsChallengeOnly").show();
+      $("#dnsProfileEditor").show();
       $("#dnsProvider").dropdown("clear");
+      $("#dnsCredentialsField").hide();
       $("#dnsProviderAPIFields").empty();
       dnsCredentialFormDirty = false;
+      $("#dnsProfileManagerSelect").dropdown("set selected", "__add__");
+      var manager = document.getElementById("dnsProfileManager");
+      if (manager) { manager.scrollIntoView({ behavior: "smooth", block: "start" }); }
     }
 
     function resetDNSChallengeProfileEditor() {
       editingDNSProfileID = "";
       $("#dnsProfileName, #dnsInput").val("");
-      $(".dnsChallengeOnly").hide();
-      $("#dnsChallengeProfile").dropdown("set selected", "");
+      $("#dnsProfileEditor").hide();
+      $("#dnsProfileManagerSelect").dropdown("set selected", "");
       $("#dnsProvider").dropdown("clear");
+      $("#dnsCredentialsField").hide();
       $("#dnsProviderAPIFields").empty();
+      $("#dnsChallengeProfile").dropdown("set selected", "");
+      $(".dnsChallengeOptions").hide();
       dnsCredentialFormDirty = false;
     }
 
@@ -352,11 +370,13 @@
       var profile = dnsProfiles.find(function(item){ return item.id === id; });
       if (!profile) { return; }
       editingDNSProfileID = profile.id;
-      $("#dnsChallengeProfile").dropdown("set selected", profile.id);
+      $("#dnsProfileManagerSelect").dropdown("set selected", profile.id);
+      $("#dnsProfileEditor").show();
       $("#dnsProfileName").val(profile.name);
       $("#dnsInput").val(profile.dnsCustom || "");
-      $(".dnsChallengeOnly").show();
       $("#dnsProvider").dropdown("set selected", profile.provider);
+      var manager = document.getElementById("dnsProfileManager");
+      if (manager) { manager.scrollIntoView({ behavior: "smooth", block: "start" }); }
       parent.msgbox("Credentials are not displayed. Leave the generated fields empty to keep the saved credentials, or enter new values to replace them.", true, 7000);
     }
 
@@ -375,7 +395,6 @@
         success: function(response) {
           if (response.error) { parent.msgbox(response.error, false); return; }
           var savedID = response.id;
-          resetDNSChallengeProfileEditor();
           loadDNSChallengeProfiles(savedID);
           if (parent.initManagedDomainCertificateList) { parent.initManagedDomainCertificateList(); }
           parent.msgbox("DNS Challenge Profile saved");
@@ -436,8 +455,21 @@
     $(".accordion").accordion();
     $(".dropdown").dropdown();
     $("#dnsChallengeProfile").dropdown({ onChange: function(value) {
-      if (value === "__add__") { openDNSChallengeProfileEditor(); }
-      else { $(".dnsChallengeOnly").hide(); }
+      if (value === "__add__") {
+        $("#dnsChallengeProfile").dropdown("set selected", "");
+        openDNSChallengeProfileEditor();
+      } else {
+        $(".dnsChallengeOptions").toggle(value !== "");
+      }
+    }});
+    $("#dnsProfileManagerSelect").dropdown({ onChange: function(value) {
+      if (value === "__add__") {
+        openDNSChallengeProfileEditor();
+      } else if (value) {
+        editDNSChallengeProfile(value);
+      } else {
+        $("#dnsProfileEditor").hide();
+      }
     }});
     $(".checkbox").checkbox();
 
@@ -675,8 +707,15 @@
 
     //On DNS provider dropdown change
     $("input[name=dnsProvider]").on('change', function() {
-      let newProviderName = $("#dnsProvider").find("input").val();
-      $.get("/api/acme/dns/providers?name=" + newProviderName, function(data){
+      let newProviderName = $("#dnsProvider").dropdown("get value");
+      if (!newProviderName) {
+        $("#dnsCredentialsField").hide();
+        $("#dnsProviderAPIFields").empty();
+        dnsCredentialFormDirty = false;
+        return;
+      }
+      $("#dnsCredentialsField").show();
+      $.get("/api/acme/dns/providers?name=" + encodeURIComponent(newProviderName), function(data){
         console.log("Loaded required config", data);
         $("#dnsProviderAPIFields").html("");
         //Generate a form for this config
@@ -1079,10 +1118,9 @@
             $("#dnsProviderList").append(`<div class="item" data-value="${providerid}">${providerName}</div>`);
           });
           $("#dnsProvider").dropdown();
-          setTimeout(function(){
-            //The dropdown is large, it takes some time to load
-            $("#dnsProvider").dropdown("set selected", "cloudflare");
-          }, 300)
+          $("#dnsProvider").dropdown("clear");
+          $("#dnsCredentialsField").hide();
+          $("#dnsProviderAPIFields").empty();
           
         });
       });
