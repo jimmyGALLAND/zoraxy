@@ -948,7 +948,7 @@ func (a *AutoRenewer) renewExpiredDomains(certs []*ExpiredCerts) ([]string, erro
 		// Both issuer and DNS challenge are selected by stable profile IDs.
 		authority := a.CertificateAuthorityFor(certName)
 		dnsProfileID := a.RenewerConfig.DNSChallengeAssignments[certName]
-		useDNS := dnsProfileID != ""
+		useDNS := dnsProfileID != "" && dnsProfileID != "http"
 		if profile, ok := a.dnsChallengeProfileByID(dnsProfileID); ok {
 			dnsServers = profile.DNSServers
 		}
@@ -1142,7 +1142,7 @@ func (a *AutoRenewer) HandleDNSChallengeProfiles(w http.ResponseWriter, r *http.
 			if _, ok := a.dnsChallengeProfileByID(id); !ok { utils.SendErrorResponse(w, "DNS challenge profile not found"); return }
 		}
 		if a.RenewerConfig.DNSChallengeAssignments == nil { a.RenewerConfig.DNSChallengeAssignments = map[string]string{} }
-		if id == "" { delete(a.RenewerConfig.DNSChallengeAssignments, filename) } else { a.RenewerConfig.DNSChallengeAssignments[filename] = id }
+		if id == "" { a.RenewerConfig.DNSChallengeAssignments[filename] = "http" } else { a.RenewerConfig.DNSChallengeAssignments[filename] = id }
 		if err := a.saveRenewConfigToFile(); err != nil { utils.SendErrorResponse(w, err.Error()); return }
 		utils.SendOK(w)
 	case "delete":
