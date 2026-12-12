@@ -1065,6 +1065,11 @@ func (a *AutoRenewer) dnsChallengeProfileByID(id string) (DNSChallengeProfile, b
 	return DNSChallengeProfile{}, false
 }
 
+// DNSChallengeProfileFor returns a profile by its stable identifier.
+func (a *AutoRenewer) DNSChallengeProfileFor(id string) (DNSChallengeProfile, bool) {
+	return a.dnsChallengeProfileByID(id)
+}
+
 func (a *AutoRenewer) uniqueDNSChallengeProfileID(name string) string {
 	base, id := dnsChallengeProfileID(name), dnsChallengeProfileID(name)
 	for suffix := 2; ; suffix++ {
