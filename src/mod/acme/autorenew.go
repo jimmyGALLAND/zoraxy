@@ -1083,7 +1083,7 @@ func (a *AutoRenewer) HandleSetDNS(w http.ResponseWriter, r *http.Request) {
  
 func dnsChallengeProfileID(name string) string {
 	id := strings.Trim(invalidCAIDCharacters.ReplaceAllString(strings.ToLower(strings.TrimSpace(name)), "-"), "-")
-	if id == "" { return "dns-challenge" }
+	if id == "" || id == "http" { return "dns-challenge" }
 	return id
 }
 
