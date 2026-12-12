@@ -478,6 +478,30 @@ func (a *AutoRenewer) HandleCertificateAuthorities(w http.ResponseWriter, r *htt
 		}
 		js, _ := json.Marshal(authority)
 		utils.SendJSONResponse(w, string(js))
+	case "assign":
+		filename, err := utils.PostPara(r, "filename")
+		if err != nil || strings.TrimSpace(filename) == "" {
+			utils.SendErrorResponse(w, "Certificate filename not set")
+			return
+		}
+		id, err := utils.PostPara(r, "id")
+		if err != nil {
+			utils.SendErrorResponse(w, "Certificate authority not set")
+			return
+		}
+		if _, ok := a.certificateAuthorityByID(id); !ok {
+			utils.SendErrorResponse(w, "Certificate authority not found")
+			return
+		}
+		if a.RenewerConfig.CertificateAuthorityAssignments == nil {
+			a.RenewerConfig.CertificateAuthorityAssignments = make(map[string]string)
+		}
+		a.RenewerConfig.CertificateAuthorityAssignments[filename] = id
+		if err := a.saveRenewConfigToFile(); err != nil {
+			utils.SendErrorResponse(w, err.Error())
+			return
+		}
+		utils.SendOK(w)
 	case "delete":
 		id, err := utils.PostPara(r, "id")
 		if err != nil {
