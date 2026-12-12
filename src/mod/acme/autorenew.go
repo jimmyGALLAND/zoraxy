@@ -287,6 +287,12 @@ func (a *AutoRenewer) migrateCertificateAuthorities() bool {
 					continue
 				}
 				certificateName := strings.TrimSuffix(entry.Name(), filepath.Ext(entry.Name()))
+				// A metadata JSON file alone does not represent an installed
+				// certificate. Only migrate issuer settings when Zoraxy can find
+				// the matching public certificate and private key.
+				if !a.hasCertificateKeyPair(certificateName) {
+					continue
+				}
 				certificateInfo, err := LoadCertInfoJSON(filepath.Join(a.CertFolder, entry.Name()))
 				if err != nil || certificateInfo.AcmeName == "" {
 					continue
@@ -336,12 +342,28 @@ func (a *AutoRenewer) migrateCertificateAuthorities() bool {
 		changed = true
 	}
 	for filename, id := range a.RenewerConfig.CertificateAuthorityAssignments {
-		if _, ok := a.certificateAuthorityByID(id); !ok {
+		if _, ok := a.certificateAuthorityByID(id); !ok || !a.hasCertificateKeyPair(filename) {
 			delete(a.RenewerConfig.CertificateAuthorityAssignments, filename)
 			changed = true
 		}
 	}
 	return changed
+}
+
+// hasCertificateKeyPair reports whether a certificate is actually installed in
+// the format used by Zoraxy's TLS certificate manager. Metadata JSON files are
+// deliberately excluded: they can remain after an interrupted issuance.
+func (a *AutoRenewer) hasCertificateKeyPair(certificateName string) bool {
+	if strings.TrimSpace(certificateName) == "" || filepath.Base(certificateName) != certificateName {
+		return false
+	}
+	for _, extension := range []string{".pem", ".key"} {
+		info, err := os.Stat(filepath.Join(a.CertFolder, certificateName+extension))
+		if err != nil || !info.Mode().IsRegular() {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *AutoRenewer) matchingCertificateAuthorityID(candidate CertificateAuthority) string {
