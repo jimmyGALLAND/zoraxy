@@ -170,7 +170,7 @@ func AcmeCheckAndHandleRenewCertificate(w http.ResponseWriter, r *http.Request) 
 		}
 		// Validate a requested DNS profile server-side and pass only its stable ID
 		// and non-secret resolver settings to the ACME handler.
-		if dnsProfileID := r.Form.Get("dnsProfile"); dnsProfileID != "" {
+		if dnsProfileID := r.Form.Get("dnsProfile"); dnsProfileID != "" && dnsProfileID != "http" {
 			profile, ok := acmeAutoRenewer.DNSChallengeProfileFor(dnsProfileID)
 			if !ok {
 				utils.SendErrorResponse(w, "DNS challenge profile not found")
