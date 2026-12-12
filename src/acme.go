@@ -165,7 +165,21 @@ func AcmeCheckAndHandleRenewCertificate(w http.ResponseWriter, r *http.Request) 
 					r.Form.Set("email", authority.Email)
 					r.Form.Set("caProfile", authority.ID)
 				}
+				r.Form.Set("dnsProfile", acmeAutoRenewer.RenewerConfig.DNSChallengeAssignments[filename])
 			}
+		}
+		// Validate a requested DNS profile server-side and pass only its stable ID
+		// and non-secret resolver settings to the ACME handler.
+		if dnsProfileID := r.Form.Get("dnsProfile"); dnsProfileID != "" {
+			profile, ok := acmeAutoRenewer.DNSChallengeProfileFor(dnsProfileID)
+			if !ok {
+				utils.SendErrorResponse(w, "DNS challenge profile not found")
+				return
+			}
+			r.Form.Set("dns", "true")
+			r.Form.Set("dnsServers", profile.DNSServers)
+		} else {
+			r.Form.Set("dns", "false")
 		}
 	}
 	requireRestoreHttpsRedirect := false
