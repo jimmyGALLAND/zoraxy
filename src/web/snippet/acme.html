@@ -327,6 +327,7 @@
       var profile = dnsProfiles.find(function(item){ return item.id === id; });
       if (!profile) { return; }
       editingDNSProfileID = profile.id;
+      $("#dnsChallengeProfile").dropdown("set selected", profile.id);
       $("#dnsProfileName").val(profile.name);
       $("#dnsInput").val(profile.dnsCustom || "");
       $(".dnsChallengeOnly").show();
@@ -388,9 +389,14 @@
           if (response.error) { parent.msgbox(response.error, false); return; }
           var profileID = response.id;
           var kid = $("#eab_kid").val().trim(), hmac = $("#eab_hmac").val().trim();
+          if ((kid && !hmac) || (!kid && hmac)) {
+            parent.msgbox("EAB KID and HMAC key must both be provided.", false);
+            return;
+          }
           var finish = function() {
             $("#caProfileName, #caURL, #eab_kid, #eab_hmac").val("");
             loadACMEProfiles(profileID);
+            if (parent.initManagedDomainCertificateList) { parent.initManagedDomainCertificateList(); }
             parent.msgbox("Custom ACME Server profile saved");
           };
           if (kid && hmac) {
@@ -884,8 +890,9 @@
     //Validate if the current combinations of domain and CA supports DNS challenge
     function validateDNSChallengeSupport(){
       if ($("#domainsInput").val().includes("*")){
-        var ca = $("#ca").dropdown("get value");
-        if (ca == "Let's Encrypt" || ca == ""){
+        var caID = $("#ca").dropdown("get value");
+        var selectedCA = caProfiles.find(function(profile){ return profile.id === caID; });
+        if (!selectedCA || selectedCA.type === "Let's Encrypt"){
           $("#caNoDNSSupportWarning").hide();
         }else{
           $("#caNoDNSSupportWarning").show();
