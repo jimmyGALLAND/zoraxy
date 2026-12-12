@@ -30,6 +30,7 @@ func (gs *GatewayServer) handleUserPortal(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	gs.router.setCustomPageSecurityHeaders(w, "user.html")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	w.Write(gs.router.loadPageTemplate("user.html", userPortalHTML))
