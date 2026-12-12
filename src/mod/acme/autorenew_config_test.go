@@ -100,6 +100,14 @@ func TestAutoRenewConfigMigrationPreservesCertificateIssuer(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(tempDir, "internal.example.com.json"), certificateInfo, 0600); err != nil {
 		t.Fatal(err)
 	}
+	// The legacy issuer metadata belongs to a certificate only when both
+	// certificate and private-key files are present.
+	if err := os.WriteFile(filepath.Join(tempDir, "internal.example.com.pem"), []byte("certificate"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(tempDir, "internal.example.com.key"), []byte("private key"), 0600); err != nil {
+		t.Fatal(err)
+	}
 
 	testLogger, _ := logger.NewFmtLogger()
 	renewer, err := NewAutoRenewer(configPath, tempDir, 86400, 30, &ACMEHandler{}, testLogger)
@@ -113,6 +121,85 @@ func TestAutoRenewConfigMigrationPreservesCertificateIssuer(t *testing.T) {
 	}
 	if authority.ID == renewer.RenewerConfig.DefaultCertificateAuthority {
 		t.Fatal("custom certificate was incorrectly assigned to the global default authority")
+	}
+}
+
+
+func TestAutoRenewConfigMigrationIgnoresOrphanedCertificateMetadata(t *testing.T) {
+	tempDir := t.TempDir()
+	configPath := filepath.Join(tempDir, "acme_conf.json")
+	legacyConfig := []byte(`{
+ "Enabled": false,
+ "Email": "admin@example.com",
+ "RenewAll": true,
+ "FilesToRenew": [],
+ "DNSServers": ""
+}`)
+	if err := os.WriteFile(configPath, legacyConfig, 0600); err != nil {
+		t.Fatal(err)
+	}
+	certificateInfo := []byte(`{
+ "acme_name": "custom",
+ "acme_url": "https://ca.example/acme/directory",
+ "skip_tls": true
+}`)
+	if err := os.WriteFile(filepath.Join(tempDir, "orphan.example.json"), certificateInfo, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	testLogger, _ := logger.NewFmtLogger()
+	renewer, err := NewAutoRenewer(configPath, tempDir, 86400, 30, &ACMEHandler{}, testLogger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, assigned := renewer.RenewerConfig.CertificateAuthorityAssignments["orphan.example"]; assigned {
+		t.Fatal("orphaned metadata must not create a certificate authority assignment")
+	}
+	for _, authority := range renewer.RenewerConfig.CertificateAuthorities {
+		if authority.Type == "custom" && authority.URL == "https://ca.example/acme/directory" {
+			t.Fatal("orphaned metadata must not create a custom certificate authority")
+		}
+	}
+}
+
+func TestAutoRenewConfigMigrationPrunesAssignmentsWithoutCertificateFiles(t *testing.T) {
+	tempDir := t.TempDir()
+	configPath := filepath.Join(tempDir, "acme_conf.json")
+	config := AutoRenewConfig{
+		RenewAll: true,
+		CertificateAuthorities: []CertificateAuthority{
+			{ID: "public", Name: "Public", Type: "Let's Encrypt", Email: "admin@example.com"},
+			{ID: "custom", Name: "Custom", Type: "custom", Email: "admin@example.com", URL: "https://ca.example/acme"},
+		},
+		DefaultCertificateAuthority: "public",
+		CertificateAuthorityAssignments: map[string]string{
+			"orphan.example": "custom",
+			"installed.example": "custom",
+		},
+	}
+	content, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(configPath, content, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for _, extension := range []string{".pem", ".key"} {
+		if err := os.WriteFile(filepath.Join(tempDir, "installed.example"+extension), []byte("placeholder"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	testLogger, _ := logger.NewFmtLogger()
+	renewer, err := NewAutoRenewer(configPath, tempDir, 86400, 30, &ACMEHandler{}, testLogger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, assigned := renewer.RenewerConfig.CertificateAuthorityAssignments["orphan.example"]; assigned {
+		t.Fatal("assignment without certificate files was not pruned")
+	}
+	if got := renewer.RenewerConfig.CertificateAuthorityAssignments["installed.example"]; got != "custom" {
+		t.Fatalf("valid certificate assignment was removed: %q", got)
 	}
 }
 
