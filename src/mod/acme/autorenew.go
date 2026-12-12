@@ -404,6 +404,20 @@ func (a *AutoRenewer) certificateAuthorityByID(id string) (CertificateAuthority,
 	return CertificateAuthority{}, false
 }
 
+// RemoveCertificateAssignment removes the ACME profile association for a
+// certificate that has been deleted from the certificate store.
+func (a *AutoRenewer) RemoveCertificateAssignment(filename string) error {
+	filename = strings.TrimSpace(filename)
+	if filename == "" || filepath.Base(filename) != filename {
+		return errors.New("Invalid certificate filename")
+	}
+	if _, exists := a.RenewerConfig.CertificateAuthorityAssignments[filename]; !exists {
+		return nil
+	}
+	delete(a.RenewerConfig.CertificateAuthorityAssignments, filename)
+	return a.saveRenewConfigToFile()
+}
+
 // CertificateAuthorityFor returns the explicit CA for a certificate, falling
 // back to the configured default profile.
 func (a *AutoRenewer) CertificateAuthorityFor(filename string) CertificateAuthority {
