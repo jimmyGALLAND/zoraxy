@@ -320,6 +320,34 @@ body.darkTheme .ui.selection.dropdown .dropdown.icon {
     color: var(--text_color) !important;
 }
 
+/* Certificate profile selectors use Semantic UI dropdowns, matching the rest
+   of the interface in both their closed and expanded states. */
+body.darkTheme #certifiedDomainList .certificate-profile-dropdown {
+    background-color: var(--theme_bg) !important;
+    color: var(--text_color) !important;
+    border-color: var(--divider_color) !important;
+}
+
+body.darkTheme #certifiedDomainList .certificate-profile-dropdown > .text,
+body.darkTheme #certifiedDomainList .certificate-profile-dropdown > .dropdown.icon {
+    color: var(--text_color) !important;
+}
+
+body.darkTheme #certifiedDomainList .certificate-profile-dropdown .menu {
+    background-color: var(--theme_bg) !important;
+    border-color: var(--divider_color) !important;
+}
+
+body.darkTheme #certifiedDomainList .certificate-profile-dropdown .menu .item {
+    color: var(--text_color) !important;
+}
+
+body.darkTheme #certifiedDomainList .certificate-profile-dropdown .menu .item:hover,
+body.darkTheme #certifiedDomainList .certificate-profile-dropdown .menu .item.active.selected {
+    background-color: var(--theme_highlight) !important;
+    color: var(--text_color) !important;
+}
+
 /* Secondary menu override */
 body.darkTheme .ui.pointing.secondary.menu {
     background-color: var(--theme_bg) !important;
