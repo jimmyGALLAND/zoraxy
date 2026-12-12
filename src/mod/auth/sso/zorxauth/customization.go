@@ -348,7 +348,7 @@ func addCustomAssetBase(page []byte) []byte {
 		}
 	}
 
-	return append(append([]byte(`<head><base href="/assets/custom/"></head>`), page...),)
+	return append([]byte(`<head><base href="/assets/custom/"></head>`), page...)
 }
 
 // RenderAuthPage fills the branding placeholders of the login page template
