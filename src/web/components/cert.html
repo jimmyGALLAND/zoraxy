@@ -323,8 +323,18 @@
         
     }
 
-    // List the stored certificates
+    // List the stored certificates. Refresh the CA profiles first so renamed profiles
+    // are reflected in every certificate-authority dropdown whenever the list is rendered.
     function initManagedDomainCertificateList() {
+        $.get("/api/acme/autoRenew/ca", function(config) {
+            certificateAuthorityConfig = config || certificateAuthorityConfig;
+            loadManagedDomainCertificateList();
+        }).fail(function() {
+            loadManagedDomainCertificateList();
+        });
+    }
+
+    function loadManagedDomainCertificateList() {
         $.get("/api/cert/list?date=true", function(data) {
             if (data.error != undefined) {
                 msgbox(data.error, false, 5000);
@@ -420,12 +430,8 @@
         });
     }
 
-    $.get("/api/acme/autoRenew/ca", function(data) {
-        certificateAuthorityConfig = data || certificateAuthorityConfig;
-        initManagedDomainCertificateList();
-    }).fail(function() {
-        initManagedDomainCertificateList();
-    });
+    initManagedDomainCertificateList();
+
 
     function handleDomainUploadByKeypress(){
         handleDomainKeysUpload(function(){
