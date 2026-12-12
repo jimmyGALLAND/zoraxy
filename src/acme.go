@@ -152,6 +152,22 @@ func acmeDeregisterSpecialRoutingRule() {
 
 // This function check if the renew setup is satisfied. If not, toggle them automatically
 func AcmeCheckAndHandleRenewCertificate(w http.ResponseWriter, r *http.Request) {
+	// For an existing certificate, use its server-side CA assignment rather
+	// than trusting the authority selected (or omitted) by the client.
+	if err := r.ParseForm(); err == nil && acmeAutoRenewer != nil {
+		if filename := strings.ReplaceAll(r.Form.Get("filename"), "*", "_"); filename != "" {
+			if _, err := os.Stat("./conf/certs/" + filename + ".pem"); err == nil {
+				authority := acmeAutoRenewer.CertificateAuthorityFor(filename)
+				if authority.ID != "" {
+					r.Form.Set("ca", authority.Type)
+					r.Form.Set("caURL", authority.URL)
+					r.Form.Set("skipTLS", strconv.FormatBool(authority.SkipTLS))
+					r.Form.Set("email", authority.Email)
+					r.Form.Set("caProfile", authority.ID)
+				}
+			}
+		}
+	}
 	requireRestoreHttpsRedirect := false
 	requireRestorePort80 := false
 	dnsPara, _ := utils.PostBool(r, "dns")
