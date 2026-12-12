@@ -433,13 +433,13 @@
                             </button>
                         </td>
                     </tr>`);
+                    $("#certifiedDomainList").append(certificateRow);
                     certificateRow.find(".certificate-ca-dropdown").dropdown({
                         onChange: function(value) { assignCertificateAuthority(entry.Filename, value); }
                     });
                     certificateRow.find(".certificate-dns-dropdown").dropdown({
                         onChange: function(value) { assignCertificateDNSProfile(entry.Filename, value); }
                     });
-                    $("#certifiedDomainList").append(certificateRow);
                 });
 
                 if (data.length == 0) {
