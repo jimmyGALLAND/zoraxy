@@ -2,11 +2,11 @@ package zorxauth
 
 import (
 	"net/http"
-	"os"
-	"strings"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -149,7 +149,7 @@ func TestHandleUserPortalUsesCustomTemplate(t *testing.T) {
 	}
 
 	const token = "user-portal-test-session"
-	ar.gatewaySessionStore.Store(token, &GatewaySession{Username: "alice", Expiry: time.Now().Add(time.Hour)})
+	ar.gatewaySessionStore.Store(token, &GatewaySession{Username: "alice", UserID: "alice-id", Expiry: time.Now().Add(time.Hour)})
 	req := httptest.NewRequest(http.MethodGet, "/user", nil)
 	req.AddCookie(&http.Cookie{Name: ar.Options.CookieName, Value: token})
 	rec := httptest.NewRecorder()
@@ -171,7 +171,7 @@ func TestHandleUserPortalFallsBackToEmbeddedTemplate(t *testing.T) {
 	ar.Options.ConfigFolderPath = t.TempDir()
 
 	const token = "user-portal-fallback-session"
-	ar.gatewaySessionStore.Store(token, &GatewaySession{Username: "alice", Expiry: time.Now().Add(time.Hour)})
+	ar.gatewaySessionStore.Store(token, &GatewaySession{Username: "alice", UserID: "alice-id", Expiry: time.Now().Add(time.Hour)})
 	req := httptest.NewRequest(http.MethodGet, "/user", nil)
 	req.AddCookie(&http.Cookie{Name: ar.Options.CookieName, Value: token})
 	rec := httptest.NewRecorder()
@@ -194,7 +194,7 @@ func TestHandleLogoutUsesCustomTemplate(t *testing.T) {
 	}
 
 	const token = "logout-test-session"
-	ar.gatewaySessionStore.Store(token, &GatewaySession{Username: "alice", Expiry: time.Now().Add(time.Hour)})
+	ar.gatewaySessionStore.Store(token, &GatewaySession{Username: "alice", UserID: "alice-id", Expiry: time.Now().Add(time.Hour)})
 	req := httptest.NewRequest(http.MethodGet, "/logout", nil)
 	req.AddCookie(&http.Cookie{Name: ar.Options.CookieName, Value: token})
 	rec := httptest.NewRecorder()
@@ -216,7 +216,7 @@ func TestHandleLogoutFallsBackToEmbeddedTemplate(t *testing.T) {
 	ar.Options.ConfigFolderPath = t.TempDir()
 
 	const token = "logout-fallback-session"
-	ar.gatewaySessionStore.Store(token, &GatewaySession{Username: "alice", Expiry: time.Now().Add(time.Hour)})
+	ar.gatewaySessionStore.Store(token, &GatewaySession{Username: "alice", UserID: "alice-id", Expiry: time.Now().Add(time.Hour)})
 	req := httptest.NewRequest(http.MethodGet, "/logout", nil)
 	req.AddCookie(&http.Cookie{Name: ar.Options.CookieName, Value: token})
 	rec := httptest.NewRecorder()
@@ -226,5 +226,27 @@ func TestHandleLogoutFallsBackToEmbeddedTemplate(t *testing.T) {
 	want := strings.ReplaceAll(string(logoutHTML), "{{username}}", "alice")
 	if got := rec.Body.String(); got != want {
 		t.Fatal("expected the unchanged embedded logout page when no override exists")
+	}
+}
+
+func TestRenamedUserGatewaySessionKeepsRememberMe(t *testing.T) {
+	ar, _ := newTestGateway(t)
+	// The session still holds the name the user had before being renamed to "alice"
+	ar.gatewaySessionStore.Store("gateway-session-token", &GatewaySession{
+		Username:   "alice-old",
+		UserID:     "alice-id",
+		Expiry:     time.Now().Add(time.Hour),
+		RememberMe: true,
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: ar.Options.CookieName, Value: "gateway-session-token"})
+	if user := ar.getSSOSessionUser(req); user == nil || user.Username != "alice" {
+		t.Fatalf("expected session to resolve to alice, got %+v", user)
+	}
+
+	session := storedGatewaySession(t, ar)
+	if session.Username != "alice" || !session.RememberMe {
+		t.Fatalf("expected refreshed username with RememberMe kept, got %+v", session)
 	}
 }
