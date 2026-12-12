@@ -309,8 +309,9 @@ func writeBrandingAsset(w http.ResponseWriter, content []byte, contentType strin
 	w.Write(content)
 }
 
-// loadPageTemplate returns the page template from the config folder 
-// if  placed an override there, otherwise the go:embed default.
+// loadPageTemplate returns a custom page from the custom folder,
+// falling back to the go:embed default when no override is present.
+// Supported files are custom/auth.html, custom/user.html and custom/logout.html.
 func (ar *AuthRouter) loadPageTemplate(filename string, fallback []byte) []byte {
 	if ar == nil || ar.Options == nil {
 		return fallback
@@ -319,7 +320,8 @@ func (ar *AuthRouter) loadPageTemplate(filename string, fallback []byte) []byte 
 	if base == "" {
 		base = "./conf/sso/zorxauth"
 	}
-	if data, err := os.ReadFile(filepath.Join(base, filepath.Base(filename))); err == nil && len(data) > 0 {
+	customPath := filepath.Join(base, "custom", filepath.Base(filename))
+	if data, err := os.ReadFile(customPath); err == nil && len(data) > 0 {
 		return data
 	}
 	return fallback
@@ -624,7 +626,7 @@ func (ar *AuthRouter) customFolder() string {
 	if base == "" {
 		base = "./conf/sso/zorxauth"
 	}
-	return filepath.Join(base, "custom")
+	return filepath.Join(base, "custom", "assets")
 }
 
 // ServeCustomAsset serves static files placed in the custom folder.
