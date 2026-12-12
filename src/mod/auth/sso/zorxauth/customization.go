@@ -22,6 +22,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"mime"
 	"path"
 	"path/filepath"
 	"strconv"
@@ -309,8 +310,9 @@ func writeBrandingAsset(w http.ResponseWriter, content []byte, contentType strin
 	w.Write(content)
 }
 
-// loadPageTemplate returns the page template from the config folder 
-// if  placed an override there, otherwise the go:embed default.
+// loadPageTemplate returns a custom page from custom/pages,
+// falling back to the go:embed default when no override is present.
+// Relative resource URLs in custom pages are resolved from custom/assets.
 func (ar *AuthRouter) loadPageTemplate(filename string, fallback []byte) []byte {
 	if ar == nil || ar.Options == nil {
 		return fallback
@@ -319,10 +321,35 @@ func (ar *AuthRouter) loadPageTemplate(filename string, fallback []byte) []byte 
 	if base == "" {
 		base = "./conf/sso/zorxauth"
 	}
-	if data, err := os.ReadFile(filepath.Join(base, filepath.Base(filename))); err == nil && len(data) > 0 {
-		return data
+	customPath := filepath.Join(base, "custom", "pages", filepath.Base(filename))
+	if data, err := os.ReadFile(customPath); err == nil && len(data) > 0 {
+		return addCustomAssetBase(data)
 	}
 	return fallback
+}
+
+// addCustomAssetBase makes relative resource references such as
+// ./dir1/dir2/../file resolve below /assets/custom/ without changing
+// root-relative API endpoints or form actions.
+func addCustomAssetBase(page []byte) []byte {
+	lower := strings.ToLower(string(page))
+	if strings.Contains(lower, "<base ") || strings.Contains(lower, "<base>") {
+		return page
+	}
+
+	baseTag := []byte(`<base href="/assets/custom/">`)
+	if headStart := strings.Index(lower, "<head"); headStart >= 0 {
+		if headEnd := strings.Index(lower[headStart:], ">"); headEnd >= 0 {
+			insertAt := headStart + headEnd + 1
+			result := make([]byte, 0, len(page)+len(baseTag))
+			result = append(result, page[:insertAt]...)
+			result = append(result, baseTag...)
+			result = append(result, page[insertAt:]...)
+			return result
+		}
+	}
+
+	return append([]byte(`<head><base href="/assets/custom/"></head>`), page...)
 }
 
 // RenderAuthPage fills the branding placeholders of the login page template
@@ -612,11 +639,13 @@ func (ar *AuthRouter) HandleCustomizationReset(w http.ResponseWriter, r *http.Re
 	utils.SendOK(w)
 }
 
-// Only these extensions can be served. HTML and JS are deliberately excluded.
+// Only static resource types are served from custom/assets. HTML pages are
+// loaded separately from custom/pages and can never be requested as assets.
 var customAssetTypes = map[string]bool{
 	".png": true, ".jpg": true, ".jpeg": true, ".gif": true, ".webp": true,
 	".svg": true, ".ico": true, ".css": true, ".woff": true, ".woff2": true,
-	".pdf": true, ".txt": true, ".zip": true, ".js": true,
+	".ttf": true, ".otf": true, ".eot": true, ".pdf": true, ".txt": true,
+	".zip": true, ".js": true, ".mjs": true,
 }
 
 func (ar *AuthRouter) customFolder() string {
@@ -624,30 +653,74 @@ func (ar *AuthRouter) customFolder() string {
 	if base == "" {
 		base = "./conf/sso/zorxauth"
 	}
-	return filepath.Join(base, CUSTOM_FOLDER)
+	return filepath.Join(base, "custom", "assets")
 }
 
-// ServeCustomAsset serves static files placed in the custom folder.
+// setCustomPageSecurityHeaders limits resources embedded by an overridden page
+// to the dedicated custom asset endpoint. Same-origin connections remain
+// available for the SSO JSON APIs used by the pages.
+func (ar *AuthRouter) setCustomPageSecurityHeaders(w http.ResponseWriter, r *http.Request, filename string) {
+	if ar == nil || ar.Options == nil {
+		return
+	}
+	base := ar.Options.ConfigFolderPath
+	if base == "" {
+		base = "./conf/sso/zorxauth"
+	}
+	pagePath := filepath.Join(base, "custom", "pages", filepath.Base(filename))
+	info, err := os.Stat(pagePath)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return
+	}
+
+	scheme := "http"
+	if r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https") {
+		scheme = "https"
+	}
+	customAssets := scheme + "://" + r.Host + CUSTOM_ASSET_PATH
+	w.Header().Set("Content-Security-Policy",
+		"default-src 'none'; "+
+			"base-uri 'self'; "+
+			"form-action 'self'; "+
+			"script-src 'unsafe-inline' "+customAssets+"; "+
+			"style-src 'unsafe-inline' "+customAssets+"; "+
+			"img-src data: "+customAssets+"; "+
+			"font-src "+customAssets+"; "+
+			"media-src "+customAssets+"; "+
+			"connect-src 'self'; "+
+			"object-src 'none'; "+
+			"frame-src 'none'")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "same-origin")
+}
+
+// ServeCustomAsset is the only HTTP entry point for files stored in custom/assets.
+// It rejects traversal before cleaning the path, resolves symlinks, and verifies
+// the final target remains inside the assets directory.
 func (ar *AuthRouter) ServeCustomAsset(w http.ResponseWriter, r *http.Request) {
-	// log.Println("custom asset:", r.URL.Path, "-> folder:", ar.customFolder())
-  
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "Method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-
-	rel := path.Clean("/" + strings.TrimPrefix(r.URL.Path, CUSTOM_ASSET_PATH))
-	if rel == "/" {
+	if !strings.HasPrefix(r.URL.Path, CUSTOM_ASSET_PATH) {
 		http.NotFound(w, r)
 		return
 	}
-	// Refuse hidden files and folders (.git, .env, ...)
-	for _, part := range strings.Split(rel, "/") {
-		if strings.HasPrefix(part, ".") {
+
+	rawRel := strings.TrimPrefix(r.URL.Path, CUSTOM_ASSET_PATH)
+	if rawRel == "" || strings.Contains(rawRel, "\\") {
+		http.NotFound(w, r)
+		return
+	}
+	for _, part := range strings.Split(rawRel, "/") {
+		if part == "" || part == "." || part == ".." || strings.HasPrefix(part, ".") {
 			http.NotFound(w, r)
 			return
 		}
 	}
+
+	rel := path.Clean(rawRel)
 	ext := strings.ToLower(path.Ext(rel))
 	if !customAssetTypes[ext] {
 		http.NotFound(w, r)
@@ -660,19 +733,40 @@ func (ar *AuthRouter) ServeCustomAsset(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	full, err := filepath.EvalSymlinks(filepath.Join(folder, filepath.FromSlash(rel)))
-	if err != nil || !strings.HasPrefix(full, folder+string(filepath.Separator)) {
+	if err != nil {
 		http.NotFound(w, r)
 		return
 	}
-	if info, err := os.Stat(full); err != nil || info.IsDir() {
+	relative, err := filepath.Rel(folder, full)
+	if err != nil || relative == "." || relative == ".." ||
+		strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
+		http.NotFound(w, r)
+		return
+	}
+	info, err := os.Stat(full)
+	if err != nil || !info.Mode().IsRegular() {
 		http.NotFound(w, r)
 		return
 	}
 
+	contentType := mime.TypeByExtension(ext)
+	switch ext {
+	case ".css":
+		contentType = "text/css; charset=utf-8"
+	case ".js", ".mjs":
+		contentType = "text/javascript; charset=utf-8"
+	case ".svg":
+		contentType = "image/svg+xml"
+	case ".txt":
+		contentType = "text/plain; charset=utf-8"
+	}
+	if contentType != "" {
+		w.Header().Set("Content-Type", contentType)
+	}
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "public, max-age=3600")
-	if ext == ".svg" {
-		w.Header().Set("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox")
+	if ext == ".zip" {
+		w.Header().Set("Content-Disposition", "attachment")
 	}
 	if ext == ".js" {
 		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")

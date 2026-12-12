@@ -324,6 +324,7 @@ func (gs *GatewayServer) handleAuthPage(w http.ResponseWriter, r *http.Request) 
 	}
 
 	// Serve the authentication page with the administrator's branding applied
+	gs.router.setCustomPageSecurityHeaders(w, r, "auth.html")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusOK)
 	w.Write(gs.router.RenderAuthPage())
@@ -573,6 +574,7 @@ func (gs *GatewayServer) handleNoAccessPage(w http.ResponseWriter, r *http.Reque
 	if gs.ServeGatewayDisabled(w, r) {
 		return
 	}
+	gs.router.setCustomPageSecurityHeaders(w, r, "noaccess.html")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(http.StatusForbidden)
 	w.Write(gs.router.loadPageTemplate("noaccess.html", noAccessHTML))
@@ -599,6 +601,7 @@ func (gs *GatewayServer) handleLogout(w http.ResponseWriter, r *http.Request) {
 		}
 
 		// Replace template placeholder with actual username
+		gs.router.setCustomPageSecurityHeaders(w, r, "logout.html")
 		tpl := gs.router.loadPageTemplate("logout.html", logoutHTML)
 		pageContent := strings.Replace(string(tpl), "{{username}}", html.EscapeString(username), -1)
 
