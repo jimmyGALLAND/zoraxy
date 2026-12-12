@@ -58,6 +58,7 @@ const (
 
 	// URL prefix used in your custom HTML
 	CUSTOM_ASSET_PATH = "/assets/custom/"
+	CUSTOM_FOLDER     = "custom"
 )
 
 
@@ -767,5 +768,15 @@ func (ar *AuthRouter) ServeCustomAsset(w http.ResponseWriter, r *http.Request) {
 	if ext == ".zip" {
 		w.Header().Set("Content-Disposition", "attachment")
 	}
+	if ext == ".js" {
+		w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+	}
+	if ext == ".zip" || ext == ".pdf" {
+		// Let the browser decide for PDF, force download for archives
+		if ext == ".zip" {
+			w.Header().Set("Content-Disposition", "attachment")
+		}
+	}
+
 	http.ServeFile(w, r, full)
 }
