@@ -406,15 +406,14 @@
       });
     }
 
-    $("#dnsChallengeProfile").dropdown({ onChange: function(value) {
-      if (value === "__add__") { openDNSChallengeProfileEditor(); }
-      else { $(".dnsChallengeOnly").hide(); }
-    }});
-
     
     let enableTrigerOnChangeEvent = true;
     $(".accordion").accordion();
     $(".dropdown").dropdown();
+    $("#dnsChallengeProfile").dropdown({ onChange: function(value) {
+      if (value === "__add__") { openDNSChallengeProfileEditor(); }
+      else { $(".dnsChallengeOnly").hide(); }
+    }});
     $(".checkbox").checkbox();
 
     // Mutual exclusion: checking one unchecks the other to guarantee at least one NSs check
