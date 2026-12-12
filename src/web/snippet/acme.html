@@ -247,6 +247,163 @@
 
   <script>
     let expiredDomains = [];
+    let caProfiles = [];
+    let dnsProfiles = [];
+    let editingDNSProfileID = "";
+    let dnsCredentialFormDirty = false;
+
+    function loadACMEProfiles(selectedID) {
+      $.get("/api/acme/autoRenew/ca", function(data) {
+        caProfiles = data.authorities || [];
+        var menu = $("#caProfileList").empty();
+        caProfiles.forEach(function(profile) {
+          menu.append($("<div class='item'>").attr("data-value", profile.id).text(profile.name + " (" + profile.type + ")"));
+        });
+        menu.append($("<div class='item'>").attr("data-value", "__add_custom__").text("Add Custom ACME Server"));
+        $("#ca").dropdown("refresh");
+        if (selectedID && caProfiles.some(function(p){ return p.id === selectedID; })) {
+          $("#ca").dropdown("set selected", selectedID);
+        } else if (data.defaultAuthority) {
+          $("#ca").dropdown("set selected", data.defaultAuthority);
+        }
+      });
+    }
+
+    function loadDNSChallengeProfiles(selectedID) {
+      $.get("/api/acme/autoRenew/dnsProfiles", function(data) {
+        dnsProfiles = data.profiles || [];
+        var menu = $("#dnsChallengeProfileList").empty();
+        menu.append($("<div class='item'>").attr("data-value", "").text("HTTP Challenge"));
+        dnsProfiles.forEach(function(profile) {
+          menu.append($("<div class='item'>").attr("data-value", profile.id).text(profile.name));
+        });
+        menu.append($("<div class='item'>").attr("data-value", "__add__").text("Add DNS Challenge Profile"));
+        $("#dnsChallengeProfile").dropdown("refresh");
+        if (selectedID && dnsProfiles.some(function(p){ return p.id === selectedID; })) {
+          $("#dnsChallengeProfile").dropdown("set selected", selectedID);
+        } else {
+          $("#dnsChallengeProfile").dropdown("set selected", "");
+        }
+        renderDNSChallengeProfiles();
+      });
+    }
+
+    function renderDNSChallengeProfiles() {
+      var body = $("#dnsProfileTableBody").empty();
+      dnsProfiles.forEach(function(profile) {
+        var row = $("<tr>");
+        row.append($("<td>").text(profile.name));
+        row.append($("<td>").text(profile.provider));
+        row.append($("<td>").text(profile.dnsCustom || "Default"));
+        var actions = $("<td>");
+        actions.append($("<button type='button' class='ui mini basic icon button'>").attr("title", "Edit DNS profile").append("<i class='edit icon'></i>").on("click", function(){ editDNSChallengeProfile(profile.id); }));
+        actions.append($("<button type='button' class='ui mini red basic icon button'>").attr("title", "Delete DNS profile").append("<i class='trash icon'></i>").on("click", function(){ deleteDNSChallengeProfile(profile.id); }));
+        row.append(actions);
+        body.append(row);
+      });
+      if (!dnsProfiles.length) { body.append("<tr><td colspan='4'>No DNS Challenge Profile configured</td></tr>"); }
+    }
+
+    function openDNSChallengeProfileEditor() {
+      editingDNSProfileID = "";
+      $("#dnsProfileName, #dnsInput").val("");
+      $(".dnsChallengeOnly").show();
+      $("#dnsProvider").dropdown("clear");
+      $("#dnsProviderAPIFields").empty();
+      dnsCredentialFormDirty = false;
+    }
+
+    function resetDNSChallengeProfileEditor() {
+      editingDNSProfileID = "";
+      $("#dnsProfileName, #dnsInput").val("");
+      $(".dnsChallengeOnly").hide();
+      $("#dnsChallengeProfile").dropdown("set selected", "");
+      $("#dnsProvider").dropdown("clear");
+      $("#dnsProviderAPIFields").empty();
+      dnsCredentialFormDirty = false;
+    }
+
+    function editDNSChallengeProfile(id) {
+      var profile = dnsProfiles.find(function(item){ return item.id === id; });
+      if (!profile) { return; }
+      editingDNSProfileID = profile.id;
+      $("#dnsProfileName").val(profile.name);
+      $("#dnsInput").val(profile.dnsCustom || "");
+      $(".dnsChallengeOnly").show();
+      $("#dnsProvider").dropdown("set selected", profile.provider);
+      parent.msgbox("Credentials are not displayed. Leave the generated fields empty to keep the saved credentials, or enter new values to replace them.", true, 7000);
+    }
+
+    function saveDNSChallengeProfile() {
+      var name = $("#dnsProfileName").val().trim();
+      var provider = $("#dnsProvider").dropdown("get value");
+      if (!name || !provider) {
+        parent.msgbox("Profile Name and DNS Provider are required.", false);
+        return;
+      }
+      var credentials = dnsCredentialFormDirty ? JSON.stringify(readDnsCredentials()) : "";
+      $.cjax({
+        url: "/api/acme/autoRenew/dnsProfiles",
+        method: "POST",
+        data: { action: "save", id: editingDNSProfileID, name: name, provider: provider, credentials: credentials, dnsCustom: $("#dnsInput").val().trim() },
+        success: function(response) {
+          if (response.error) { parent.msgbox(response.error, false); return; }
+          var savedID = response.id;
+          resetDNSChallengeProfileEditor();
+          loadDNSChallengeProfiles(savedID);
+          parent.msgbox("DNS Challenge Profile saved");
+        },
+        error: function() { parent.msgbox("Failed to save DNS Challenge Profile", false); }
+      });
+    }
+
+    function deleteDNSChallengeProfile(id) {
+      if (!confirm("Delete this DNS Challenge Profile?")) { return; }
+      $.cjax({
+        url: "/api/acme/autoRenew/dnsProfiles",
+        method: "POST",
+        data: { action: "delete", id: id },
+        success: function(response) {
+          if (response.error) { parent.msgbox(response.error, false, 7000); return; }
+          loadDNSChallengeProfiles();
+        }
+      });
+    }
+
+    function saveCustomCAProfile() {
+      var name = $("#caProfileName").val().trim();
+      var email = $("#caRegisterEmail").val().trim();
+      var url = $("#caURL").val().trim();
+      if (!name || !email || !url) {
+        parent.msgbox("Profile Name, ACME Email and ACME Server URL are required.", false);
+        return;
+      }
+      $.cjax({
+        url: "/api/acme/autoRenew/ca",
+        method: "POST",
+        data: { action: "save", name: name, type: "custom", email: email, url: url, skipTLS: $("#skipTLSCheckbox").is(":checked"), setDefault: false },
+        success: function(response) {
+          if (response.error) { parent.msgbox(response.error, false); return; }
+          var profileID = response.id;
+          var kid = $("#eab_kid").val().trim(), hmac = $("#eab_hmac").val().trim();
+          var finish = function() {
+            $("#caProfileName, #caURL, #eab_kid, #eab_hmac").val("");
+            loadACMEProfiles(profileID);
+            parent.msgbox("Custom ACME Server profile saved");
+          };
+          if (kid && hmac) {
+            $.get("/api/acme/autoRenew/setEAB", { authorityID: profileID, acmeDirectoryURL: url, kid: kid, hmacEncoded: hmac }, finish);
+          } else { finish(); }
+        }
+      });
+    }
+
+    $("#dnsChallengeProfile").dropdown({ onChange: function(value) {
+      if (value === "__add__") { openDNSChallengeProfileEditor(); }
+      else { $(".dnsChallengeOnly").hide(); }
+    }});
+
+    
     let enableTrigerOnChangeEvent = true;
     $(".accordion").accordion();
     $(".dropdown").dropdown();
@@ -467,43 +624,22 @@
       
     });
     
-    //On CA change in dropdown
+    // On CA change, reveal the custom profile editor only for the Add option.
     $("input[name=ca]").on('change', function() {
-      if(this.value == "Custom ACME Server") {
-        $("#caInput").show();
-        $("#kidInput").show();
-        $("#hmacInput").show();
-        $("#skipTLS").show();
-        $("#dnsChallenge").show();
-        if ($("#useDnsChallenge")[0].checked){
-            $(".dnsChallengeOnly").show();
-        }
-      } else if (this.value == "ZeroSSL") {
-        $("#kidInput").show();
-        $("#hmacInput").show();
-        $("#dnsChallenge").show();
-        if ($("#useDnsChallenge")[0].checked){
-          $(".dnsChallengeOnly").show();
-        }
-        $("#skipTLS").hide();
-      } else if (this.value == "Buypass") {
-        $("#kidInput").show();
-        $("#hmacInput").show();
-        $("#dnsChallenge").hide();
-        $(".dnsChallengeOnly").hide();
-        $("#skipTLS").hide();
-      }else {
-        $("#caInput").hide();
-        $("#skipTLS").hide();
-        $("#kidInput").hide();
-        $("#hmacInput").hide();
-        $("#dnsChallenge").show();
-        if ($("#useDnsChallenge")[0].checked){
-          $(".dnsChallengeOnly").show();
-        }
-        
+      var addingCustom = this.value === "__add_custom__";
+      var selected = caProfiles.find(function(profile){ return profile.id === this.value; }.bind(this));
+      $("#caInput").toggle(addingCustom);
+      $("#caProfileName").toggle(addingCustom);
+      $("#saveCustomCAProfile").toggle(addingCustom);
+      $("#kidInput").toggle(addingCustom);
+      $("#hmacInput").toggle(addingCustom);
+      $("#skipTLS").toggle(addingCustom);
+      if (selected) {
+        $("#caRegisterEmail").val(selected.email || "");
+        $("#caURL").val(selected.url || "");
+        $("#skipTLSCheckbox").prop("checked", selected.skipTLS === true);
       }
-    })
+    });
 
     //On DNS provider dropdown change
     $("input[name=dnsProvider]").on('change', function() {
@@ -570,6 +706,8 @@
 
         //Append the optional fields at the bottom, if exists
         $("#dnsProviderAPIFields").append(optionalFieldsHTML);
+        dnsCredentialFormDirty = false;
+        $("#dnsProviderAPIFields").off("input.dnsprofile change.dnsprofile").on("input.dnsprofile change.dnsprofile", "input", function(){ dnsCredentialFormDirty = true; });
       });
     });
 
@@ -599,74 +737,27 @@
 
     // Update EAB values for autorenewal
     function updateCertificateEAB(callback=undefined) {
-      var ca = $("#ca").dropdown("get value");
-      var caURL = "";
-      if (ca == "Custom ACME Server") {
-        ca = "custom";
-        caURL = $("#caURL").val();
-      }else if(ca == "Buypass") {
-        caURL = "https://api.buypass.com/acme/directory";
-      }else if(ca == "ZeroSSL") {
-        caURL = "https://acme.zerossl.com/v2/DV90";
-      }
-
-      if(caURL == "") {
-        //Skip update
-        if (callback != undefined){
-          callback(true);
-        }
+      var selectedCAID = $("#ca").dropdown("get value");
+      var selectedCA = caProfiles.find(function(profile){ return profile.id === selectedCAID; });
+      var kid = $("#eab_kid").val().trim();
+      var hmac = $("#eab_hmac").val().trim();
+      if (!selectedCA || kid === "" || hmac === "") {
+        if (callback) { callback(true); }
         return;
       }
-
-      var kid = $("#eab_kid").val();
-      var hmac = $("#eab_hmac").val();
-      
-      if(kid == "" || hmac == "") {
-        //Skip update
-        if (callback != undefined){
-          callback(true);
-        }
-        return;
-      }
-
-      console.log(caURL + " " + kid + " " + hmac);
-
       $.ajax({
         url: "/api/acme/autoRenew/setEAB",
         method: "GET",
-        data: {
-          acmeDirectoryURL: caURL,
-          kid: kid,
-          hmacEncoded: hmac,
-        },
+        data: { authorityID: selectedCA.id, acmeDirectoryURL: selectedCA.url || "", kid: kid, hmacEncoded: hmac },
         success: function(response) {
-          //$("#obtainButton").removeClass("loading").removeClass("disabled");
           if (response.error) {
-            console.log("Error:", response.error);
-            // Show error message
             parent.msgbox(response.error, false, 12000);
-            if (callback != undefined){
-              callback(false);
-            }
-          } else {
-            console.log("Certificate EAB updated successfully");
-            // Show success message
-            parent.msgbox("Certificate EAB updated successfully");
-            
-            // Renew the parent certificate list
-            parent.initManagedDomainCertificateList();
-            if (callback != undefined){
-              callback(true);
-            }
-          }
+            if (callback) { callback(false); }
+          } else if (callback) { callback(true); }
         },
-        error: function(error) {
-          //$("#obtainButton").removeClass("loading").removeClass("disabled");
-          console.log("Failed to update EAB configuration:", error);
-          parent.msgbox("Failed to update EAB configuration");
-          if (callback != undefined){
-              callback(false);
-            }
+        error: function() {
+          parent.msgbox("Failed to update EAB configuration", false);
+          if (callback) { callback(false); }
         }
       });
     }
@@ -699,120 +790,46 @@
 
     // Update DNS values for autorenewal
     function updateCertificateDNS(callback=undefined) {
-      var dns = $("#useDnsChallenge")[0].checked;
-      var dnsProvider = "";
-      var dnsCredentials = "";
-
-      if (!dns) {
-        if (callback != undefined){
-          callback(true);
-        }
+      if ($("#dnsChallengeProfile").dropdown("get value") === "__add__") {
+        parent.msgbox("Save the DNS Challenge Profile before requesting the certificate.", false, 6000);
+        if (callback) { callback(false); }
         return;
       }
-
-      //Check if all fields is empty. If yes, do not update the config
-      let allFieldsEmpty = true;
-      $(".dnsConfigField").each(function(){
-        if ($(this).find("input").val().trim() != ""){
-          allFieldsEmpty = false;
-        }
-      });
-      if (allFieldsEmpty){
-        //Do not update config on server side
-        if (callback != undefined){
-          callback(true);
-        }
-        return;
-      }
-
-      dnsProvider = $("#dnsProvider").dropdown("get value");
-
-      //dnsCredentials = $("#dnsCredentials").val();
-      dnsCredentials = readDnsCredentials();
-
-      if(dnsProvider == "") {
-        parent.msgbox("DNS Provider cannot be empty", false, 5000);
-        $("#obtainButton").removeClass("loading").removeClass("disabled");
-        if (callback != undefined){
-          callback(false);
-        }
-        return;
-      }
-
-      var filename = getFilename();
-      if (filename == '') {
-        parent.msgbox("Domain to renew cannot be empty", false, 5000);
-        if (callback != undefined){
-          callback(false);
-        }
-        return;
-      }
-
-      $.cjax({
-        url: "/api/acme/autoRenew/setDNS",
-        method: "POST",
-        data: {
-          filename: filename,
-          dnsProvider: dnsProvider,
-          dnsCredentials: JSON.stringify(dnsCredentials),
-        },
-        success: function(response) {
-          //$("#obtainButton").removeClass("loading").removeClass("disabled");
-          if (response.error) {
-            console.log("Error:", response.error);
-            // Show error message
-            parent.msgbox(response.error, false, 12000);
-            if (callback != undefined){
-              callback(false);
-            }
-          } else {
-            console.log("Certificate DNS Credentials updated successfully");
-            // Show success message
-            parent.msgbox("Certificate DNS Credentials updated successfully");
-            if (callback != undefined){
-              callback(true);
-            }
-          }
-        },
-        error: function(error) {
-          //$("#obtainButton").removeClass("loading").removeClass("disabled");
-          console.log("Failed to update DNS configuration:", error);
-          parent.msgbox("Failed to update DNS configuration");
-          if (callback != undefined){
-            callback(false);
-          }
-        }
-      });
+      if (callback) { callback(true); }
     }
 
     // Obtain certificate from API
     function obtainCertificate(callback=undefined) {
       var domains = $("#domainsInput").val();
       var filename = getFilename();
-      if (filename == '') {
-        if (callback != undefined){
-          parent.msgbox("Domain to obtain certificate cannot be empty", false)
-          callback(false);
-        }
+      if (!filename) {
+        parent.msgbox("Domain to obtain certificate cannot be empty", false);
+        if (callback) { callback(false); }
         return;
       }
-      var email = $("#caRegisterEmail").val();
-      if (email == ""){
-        parent.msgbox("ACME renew email is not set", false)
-        if (callback != undefined){callback(false);}
+      var selectedCAID = $("#ca").dropdown("get value");
+      var selectedCA = caProfiles.find(function(profile){ return profile.id === selectedCAID; });
+      if (!selectedCA) {
+        parent.msgbox("Select a configured ACME profile or create a custom one first.", false, 6000);
+        if (callback) { callback(false); }
         return;
       }
-
-      var ca = $("#ca").dropdown("get value");
-      var caURL = "";
-      if (ca == "Custom ACME Server") {
-        ca = "custom";
-        caURL = $("#caURL").val();
+      var selectedDNSProfileID = $("#dnsChallengeProfile").dropdown("get value");
+      if (selectedDNSProfileID === "__add__") {
+        parent.msgbox("Save the DNS Challenge Profile before requesting the certificate.", false, 6000);
+        if (callback) { callback(false); }
+        return;
       }
-
-      var dns = $("#useDnsChallenge")[0].checked;
-      var skipTLSValue = $("#skipTLSCheckbox")[0].checked;
-      var dnsServers = $("#dnsInput").val();
+      var email = selectedCA.email || $("#caRegisterEmail").val();
+      if (!email) {
+        parent.msgbox("ACME email is not set for " + selectedCA.name, false);
+        if (callback) { callback(false); }
+        return;
+      }
+      var dnsProfile = selectedDNSProfileID || "";
+      var selectedDNSProfile = dnsProfiles.find(function(profile){ return profile.id === dnsProfile; });
+      var dns = dnsProfile !== "";
+      var dnsServers = selectedDNSProfile ? (selectedDNSProfile.dnsCustom || "") : "";
       var disableRecursiveNss = $("#disableRecursiveNssCheckbox")[0].checked;
       var disableAuthoritativeNss = $("#disableAuthoritativeNssCheckbox")[0].checked;
 
@@ -823,10 +840,12 @@
           domains: domains,
           filename: filename,
           email: email,
-          ca: ca,
-          caURL: caURL,
-          skipTLS: skipTLSValue,
+          ca: selectedCA.type,
+          caURL: selectedCA.url || "",
+          caProfile: selectedCA.id,
+          skipTLS: selectedCA.skipTLS === true,
           dns: dns,
+          dnsProfile: dnsProfile,
           dnsServers: dnsServers,
           disable_recursive_nss_check: disableRecursiveNss,
           disable_authoritative_nss_check: disableAuthoritativeNss
@@ -834,24 +853,18 @@
         success: function(response) {
           $("#obtainButton").removeClass("loading").removeClass("disabled");
           if (response.error) {
-            console.log("Error:", response.error);
-            // Show error message
             parent.msgbox(response.error, false, 12000);
-            if (callback != undefined){callback(false);}
+            if (callback) { callback(false); }
           } else {
-            console.log("Certificate renewed successfully");
-            // Show success message
-            parent.msgbox("Certificate renewed successfully");
-            // Renew the parent certificate list
+            parent.msgbox("Certificate obtained successfully");
             parent.initManagedDomainCertificateList();
-
-            if (callback != undefined){callback(true);}
+            if (callback) { callback(true); }
           }
         },
-        error: function(error) {
+        error: function() {
           $("#obtainButton").removeClass("loading").removeClass("disabled");
-          console.log("Failed to renewed certificate:", error);
-          if (callback != undefined){callback(false);}
+          parent.msgbox("Failed to obtain certificate", false, 6000);
+          if (callback) { callback(false); }
         }
       });
     }
@@ -896,14 +909,9 @@
     
 
     function toggleDnsChallenge(){
-      if ( $("#useDnsChallenge")[0].checked){
-        $(".dnsChallengeOnly").show();
-        setTimeout(function(){
-          $("#dnsProvider").dropdown("set text", "Cloudflare");
-        }, 500);
-      }else{
-        $(".dnsChallengeOnly").hide();
-      }
+      var selected = $("#dnsChallengeProfile").dropdown("get value");
+      if (selected === "__add__") { openDNSChallengeProfileEditor(); }
+      else { $(".dnsChallengeOnly").hide(); }
     }
 
     //Grab the longest common suffix of all domains
@@ -1022,6 +1030,8 @@
     //Load the json map and create the dropdown for DNS provider names
     let dnsProviderNameMap = {};
     function initDNSProviderList(){
+      loadACMEProfiles();
+      loadDNSChallengeProfiles();
       $.get("dnsnames.json", function(namemap){
         dnsProviderNameMap = namemap;
         //Load a list of supported DNS provider from backend
