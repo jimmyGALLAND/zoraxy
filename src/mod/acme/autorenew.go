@@ -1162,9 +1162,22 @@ func (a *AutoRenewer) HandleDNSChallengeProfiles(w http.ResponseWriter, r *http.
 			}
 			if !found { utils.SendErrorResponse(w, "DNS challenge profile not found"); return }
 		}
-		if !a.AcmeHandler.Database.TableExists("acme") { a.AcmeHandler.Database.NewTable("acme") }
-		a.AcmeHandler.Database.Write("acme", dnsProfileProviderKey(profile.ID), provider)
-		if credentials != "" { a.AcmeHandler.Database.Write("acme", dnsProfileCredentialsKey(profile.ID), credentials) }
+		if !a.AcmeHandler.Database.TableExists("acme") {
+			if err := a.AcmeHandler.Database.NewTable("acme"); err != nil {
+				utils.SendErrorResponse(w, "Failed to initialize DNS profile storage: "+err.Error())
+				return
+			}
+		}
+		if err := a.AcmeHandler.Database.Write("acme", dnsProfileProviderKey(profile.ID), provider); err != nil {
+			utils.SendErrorResponse(w, "Failed to save DNS provider: "+err.Error())
+			return
+		}
+		if credentials != "" {
+			if err := a.AcmeHandler.Database.Write("acme", dnsProfileCredentialsKey(profile.ID), credentials); err != nil {
+				utils.SendErrorResponse(w, "Failed to save DNS credentials: "+err.Error())
+				return
+			}
+		}
 		if err := a.saveRenewConfigToFile(); err != nil { utils.SendErrorResponse(w, err.Error()); return }
 		profile.HasCredentials = a.AcmeHandler.Database.TableExists("acme") && a.AcmeHandler.Database.KeyExists("acme", dnsProfileCredentialsKey(profile.ID))
 		js, _ := json.Marshal(profile)
