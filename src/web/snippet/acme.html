@@ -276,6 +276,7 @@
     let dnsProfiles = [];
     let editingDNSProfileID = "";
     let dnsCredentialFormDirty = false;
+    let suppressDNSProfileManagerChange = false;
 
     function loadACMEProfiles(selectedID) {
       $.get("/api/acme/autoRenew/ca", function(data) {
@@ -315,10 +316,14 @@
         $("#dnsProfileManagerSelect").dropdown("refresh");
 
         if (selectedID && dnsProfiles.some(function(p){ return p.id === selectedID; })) {
+          suppressDNSProfileManagerChange = true;
           $("#dnsProfileManagerSelect").dropdown("set selected", selectedID);
+          suppressDNSProfileManagerChange = false;
           editDNSChallengeProfile(selectedID);
         } else {
+          suppressDNSProfileManagerChange = true;
           $("#dnsProfileManagerSelect").dropdown("set selected", "");
+          suppressDNSProfileManagerChange = false;
         }
         renderDNSChallengeProfiles();
       });
@@ -348,7 +353,9 @@
       $("#dnsCredentialsField").hide();
       $("#dnsProviderAPIFields").empty();
       dnsCredentialFormDirty = false;
+      suppressDNSProfileManagerChange = true;
       $("#dnsProfileManagerSelect").dropdown("set selected", "__add__");
+      suppressDNSProfileManagerChange = false;
       var manager = document.getElementById("dnsProfileManager");
       if (manager) { manager.scrollIntoView({ behavior: "smooth", block: "start" }); }
     }
@@ -370,7 +377,9 @@
       var profile = dnsProfiles.find(function(item){ return item.id === id; });
       if (!profile) { return; }
       editingDNSProfileID = profile.id;
+      suppressDNSProfileManagerChange = true;
       $("#dnsProfileManagerSelect").dropdown("set selected", profile.id);
+      suppressDNSProfileManagerChange = false;
       $("#dnsProfileEditor").show();
       $("#dnsProfileName").val(profile.name);
       $("#dnsInput").val(profile.dnsCustom || "");
@@ -411,6 +420,11 @@
         data: { action: "delete", id: id },
         success: function(response) {
           if (response.error) { parent.msgbox(response.error, false, 7000); return; }
+          editingDNSProfileID = "";
+          $("#dnsProfileEditor").hide();
+          suppressDNSProfileManagerChange = true;
+          $("#dnsProfileManagerSelect").dropdown("set selected", "");
+          suppressDNSProfileManagerChange = false;
           loadDNSChallengeProfiles();
           if (parent.initManagedDomainCertificateList) { parent.initManagedDomainCertificateList(); }
         }
@@ -463,6 +477,7 @@
       }
     }});
     $("#dnsProfileManagerSelect").dropdown({ onChange: function(value) {
+      if (suppressDNSProfileManagerChange) { return; }
       if (value === "__add__") {
         openDNSChallengeProfileEditor();
       } else if (value) {
