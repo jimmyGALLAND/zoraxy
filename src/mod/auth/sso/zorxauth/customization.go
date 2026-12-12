@@ -309,9 +309,9 @@ func writeBrandingAsset(w http.ResponseWriter, content []byte, contentType strin
 	w.Write(content)
 }
 
-// loadPageTemplate returns a custom page from the custom folder,
+// loadPageTemplate returns a custom page from custom/pages,
 // falling back to the go:embed default when no override is present.
-// Supported files are custom/auth.html, custom/user.html and custom/logout.html.
+// Relative resource URLs in custom pages are resolved from custom/assets.
 func (ar *AuthRouter) loadPageTemplate(filename string, fallback []byte) []byte {
 	if ar == nil || ar.Options == nil {
 		return fallback
@@ -320,11 +320,35 @@ func (ar *AuthRouter) loadPageTemplate(filename string, fallback []byte) []byte 
 	if base == "" {
 		base = "./conf/sso/zorxauth"
 	}
-	customPath := filepath.Join(base, "custom", filepath.Base(filename))
+	customPath := filepath.Join(base, "custom", "pages", filepath.Base(filename))
 	if data, err := os.ReadFile(customPath); err == nil && len(data) > 0 {
-		return data
+		return addCustomAssetBase(data)
 	}
 	return fallback
+}
+
+// addCustomAssetBase makes relative resource references such as
+// ./dir1/dir2/../file resolve below /assets/custom/ without changing
+// root-relative API endpoints or form actions.
+func addCustomAssetBase(page []byte) []byte {
+	lower := strings.ToLower(string(page))
+	if strings.Contains(lower, "<base ") || strings.Contains(lower, "<base>") {
+		return page
+	}
+
+	baseTag := []byte(`<base href="/assets/custom/">`)
+	if headStart := strings.Index(lower, "<head"); headStart >= 0 {
+		if headEnd := strings.Index(lower[headStart:], ">"); headEnd >= 0 {
+			insertAt := headStart + headEnd + 1
+			result := make([]byte, 0, len(page)+len(baseTag))
+			result = append(result, page[:insertAt]...)
+			result = append(result, baseTag...)
+			result = append(result, page[insertAt:]...)
+			return result
+		}
+	}
+
+	return append(append([]byte(`<head><base href="/assets/custom/"></head>`), page...),)
 }
 
 // RenderAuthPage fills the branding placeholders of the login page template
