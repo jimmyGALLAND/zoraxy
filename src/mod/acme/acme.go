@@ -621,7 +621,7 @@ func (a *ACMEHandler) HandleRenewCertificate(w http.ResponseWriter, r *http.Requ
 	disableAuthoritativeNssCheck, _ := utils.PostBool(r, "disable_authoritative_nss_check")
 
 	caProfileID, _ := utils.PostPara(r, "caProfile")
-	result, err := a.ObtainCertWithProfile(cleanedDomains, filename, email, ca, caUrl, skipTLS, dns, propagationTimeout, disableRecursiveNssCheck, disableAuthoritativeNssCheck, dnsServersString, caProfileID)
+	result, err := a.ObtainCertWithProfile(cleanedDomains, filename, email, ca, caUrl, skipTLS, dns, propagationTimeout, dnsServersString, disableRecursiveNssCheck, disableAuthoritativeNssCheck, caProfileID)
 	if err != nil {
 		utils.SendErrorResponse(w, jsonEscape(err.Error()))
 		return
