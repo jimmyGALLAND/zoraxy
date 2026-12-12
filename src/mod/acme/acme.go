@@ -104,12 +104,12 @@ func (a *ACMEHandler) writeFileWithMode(filename string, data []byte, mode os.Fi
 // ObtainCert obtains a certificate without a managed CA profile. It is kept for
 // callers that predate profile-specific ACME account and EAB state.
 func (a *ACMEHandler) ObtainCert(domains []string, certificateName string, email string, caName string, caUrl string, skipTLS bool, useDNS bool, propagationTimeout int, dnsServers string, disableRecursiveNssCheck bool, disableAuthoritativeNssCheck bool) (bool, error) {
-	return a.ObtainCertWithProfile(domains, certificateName, email, caName, caUrl, skipTLS, useDNS, propagationTimeout, dnsServers,  disableRecursiveNssCheck, disableAuthoritativeNssCheck, "")
+	return a.ObtainCertWithProfile(domains, certificateName, email, caName, caUrl, skipTLS, useDNS, propagationTimeout, dnsServers,  disableRecursiveNssCheck, disableAuthoritativeNssCheck, "", "")
 }
 
 // ObtainCertWithProfile obtains a certificate using profile-specific ACME
 // account and EAB state.
-func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName string, email string, caName string, caUrl string, skipTLS bool, useDNS bool, propagationTimeout int, dnsServers string,  disableRecursiveNssCheck bool, disableAuthoritativeNssCheck bool, caProfileID string) (bool, error) {
+func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName string, email string, caName string, caUrl string, skipTLS bool, useDNS bool, propagationTimeout int, dnsServers string,  disableRecursiveNssCheck bool, disableAuthoritativeNssCheck bool, caProfileID string, dnsProfileID string) (bool, error) {
 	ctx := context.TODO()
 
 	a.Logf("Obtaining certificate for: "+strings.Join(domains, ", "), nil)
@@ -197,7 +197,13 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 	// Load certificate info from JSON file
 	certInfo, err := LoadCertInfoJSON(fmt.Sprintf("./conf/certs/%s.json", certificateName))
 	if err == nil {
-		useDNS = certInfo.UseDNS
+		if dnsProfileID == "http" {
+			useDNS = false
+		} else if dnsProfileID != "" {
+			useDNS = true
+		} else {
+			useDNS = certInfo.UseDNS
+		}
 		if dnsServers == "" && certInfo.DNSServers != nil && len(certInfo.DNSServers) > 0 {
 			dnsServers = strings.Join(certInfo.DNSServers, ",")
 		}
@@ -232,19 +238,24 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 			return false, errors.New("DNS Provider and DNS Credential configuration required for ACME Provider (Error -1)")
 		}
 
-		if !a.Database.KeyExists("acme", certificateName+"_dns_provider") || !a.Database.KeyExists("acme", certificateName+"_dns_credentials") {
-			return false, errors.New("DNS Provider and DNS Credential configuration required for ACME Provider (Error -2)")
-		}
-
 		var dnsCredentials string
-		err := a.Database.Read("acme", certificateName+"_dns_credentials", &dnsCredentials)
+		credentialKey := certificateName + "_dns_credentials"
+		providerKey := certificateName + "_dns_provider"
+		if dnsProfileID != "" && dnsProfileID != "http" {
+			credentialKey = "dns_profile_" + dnsProfileID + "_credentials"
+			providerKey = "dns_profile_" + dnsProfileID + "_provider"
+		}
+		if !a.Database.KeyExists("acme", providerKey) || !a.Database.KeyExists("acme", credentialKey) {
+			return false, errors.New("DNS Provider and DNS Credential configuration required for the selected DNS Challenge profile")
+		}
+		err := a.Database.Read("acme", credentialKey, &dnsCredentials)
 		if err != nil {
 			a.Logf("Read DNS credential failed", err)
 			return false, err
 		}
 
 		var dnsProvider string
-		err = a.Database.Read("acme", certificateName+"_dns_provider", &dnsProvider)
+		err = a.Database.Read("acme", providerKey, &dnsProvider)
 		if err != nil {
 			a.Logf("Read DNS Provider failed", err)
 			return false, err
@@ -621,7 +632,8 @@ func (a *ACMEHandler) HandleRenewCertificate(w http.ResponseWriter, r *http.Requ
 	disableAuthoritativeNssCheck, _ := utils.PostBool(r, "disable_authoritative_nss_check")
 
 	caProfileID, _ := utils.PostPara(r, "caProfile")
-	result, err := a.ObtainCertWithProfile(cleanedDomains, filename, email, ca, caUrl, skipTLS, dns, propagationTimeout, dnsServersString, disableRecursiveNssCheck, disableAuthoritativeNssCheck, caProfileID)
+	dnsProfileID, _ := utils.PostPara(r, "dnsProfile")
+	result, err := a.ObtainCertWithProfile(cleanedDomains, filename, email, ca, caUrl, skipTLS, dns || dnsProfileID != "", propagationTimeout, dnsServersString, disableRecursiveNssCheck, disableAuthoritativeNssCheck, caProfileID, dnsProfileID)
 	if err != nil {
 		utils.SendErrorResponse(w, jsonEscape(err.Error()))
 		return

@@ -32,6 +32,8 @@ type AutoRenewConfig struct {
 	CertificateAuthorities          []CertificateAuthority
 	DefaultCertificateAuthority     string
 	CertificateAuthorityAssignments map[string]string
+	DNSChallengeProfiles             []DNSChallengeProfile
+	DNSChallengeAssignments          map[string]string
 }
 
 // CertificateAuthority is a reusable ACME issuer profile. Multiple profiles
@@ -43,6 +45,21 @@ type CertificateAuthority struct {
 	Email   string `json:"email"`
 	URL     string `json:"url,omitempty"`
 	SkipTLS bool   `json:"skipTLS"`
+}
+
+// DNSChallengeProfile stores reusable DNS-01 provider settings. Credentials are
+// kept in the database and are never included in API responses.
+type DNSChallengeProfile struct {
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	Provider       string `json:"provider"`
+	DNSServers     string `json:"dnsCustom,omitempty"`
+	HasCredentials bool   `json:"hasCredentials"`
+}
+
+type dnsChallengeProfileResponse struct {
+	Profiles    []DNSChallengeProfile `json:"profiles"`
+	Assignments map[string]string     `json:"assignments"`
 }
 
 type certificateAuthorityResponse struct {
@@ -126,6 +143,9 @@ func NewAutoRenewer(config string, certFolder string, renewCheckInterval int64, 
 		}
 	}
 	thisRenewer.migrateLegacyACMEState()
+	if thisRenewer.migrateLegacyDNSProfiles() {
+		if err := thisRenewer.saveRenewConfigToFile(); err != nil { return nil, errors.New("Failed to migrate legacy DNS challenge profiles: " + err.Error()) }
+	}
 
 	thisRenewer.Logf("ACME early renew set to "+fmt.Sprint(earlyRenewDays)+" days and check interval set to "+fmt.Sprint(renewCheckInterval)+" seconds", nil)
 
@@ -411,10 +431,37 @@ func (a *AutoRenewer) RemoveCertificateAssignment(filename string) error {
 	if filename == "" || filepath.Base(filename) != filename {
 		return errors.New("Invalid certificate filename")
 	}
-	if _, exists := a.RenewerConfig.CertificateAuthorityAssignments[filename]; !exists {
-		return nil
-	}
 	delete(a.RenewerConfig.CertificateAuthorityAssignments, filename)
+	delete(a.RenewerConfig.DNSChallengeAssignments, filename)
+	return a.saveRenewConfigToFile()
+}
+
+// AssignCertificateProfiles records the ACME and DNS challenge profiles
+// selected when a new certificate has been successfully issued.
+func (a *AutoRenewer) AssignCertificateProfiles(filename, authorityID, dnsProfileID string) error {
+	filename = strings.TrimSpace(filename)
+	if filename == "" || filepath.Base(filename) != filename {
+		return errors.New("Invalid certificate filename")
+	}
+	if authorityID != "" {
+		if _, ok := a.certificateAuthorityByID(authorityID); !ok {
+			return errors.New("Certificate authority not found")
+		}
+		if a.RenewerConfig.CertificateAuthorityAssignments == nil {
+			a.RenewerConfig.CertificateAuthorityAssignments = map[string]string{}
+		}
+		a.RenewerConfig.CertificateAuthorityAssignments[filename] = authorityID
+	}
+	if dnsProfileID == "" { dnsProfileID = "http" }
+	if dnsProfileID != "http" {
+		if _, ok := a.dnsChallengeProfileByID(dnsProfileID); !ok {
+			return errors.New("DNS challenge profile not found")
+		}
+	}
+	if a.RenewerConfig.DNSChallengeAssignments == nil {
+		a.RenewerConfig.DNSChallengeAssignments = map[string]string{}
+	}
+	a.RenewerConfig.DNSChallengeAssignments[filename] = dnsProfileID
 	return a.saveRenewConfigToFile()
 }
 
@@ -927,10 +974,14 @@ func (a *AutoRenewer) renewExpiredDomains(certs []*ExpiredCerts) ([]string, erro
 			a.Logf("Could not extract SANs from PEM for "+fileName+", using original domains", errSan)
 		}
 
-		// The renew policy owns the CA choice. Certificate-specific DNS settings
-		// remain sourced from the certificate metadata.
+		// Both issuer and DNS challenge are selected by stable profile IDs.
 		authority := a.CertificateAuthorityFor(certName)
-		_, err = a.AcmeHandler.ObtainCertWithProfile(expiredCert.Domains, certName, authority.Email, authority.Type, authority.URL, authority.SkipTLS, certInfo.UseDNS, certInfo.PropTimeout, dnsServers, certInfo.DisableRecursiveNssCheck, certInfo.DisableAuthoritativeNssCheck, authority.ID)
+		dnsProfileID := a.RenewerConfig.DNSChallengeAssignments[certName]
+		useDNS := dnsProfileID != "" && dnsProfileID != "http"
+		if profile, ok := a.dnsChallengeProfileByID(dnsProfileID); ok {
+			dnsServers = profile.DNSServers
+		}
+		_, err = a.AcmeHandler.ObtainCertWithProfile(expiredCert.Domains, certName, authority.Email, authority.Type, authority.URL, authority.SkipTLS, useDNS, certInfo.PropTimeout, dnsServers, certInfo.DisableRecursiveNssCheck, certInfo.DisableAuthoritativeNssCheck, authority.ID, dnsProfileID)
 		if err != nil {
 			a.Logf("Renew "+fileName+"("+strings.Join(expiredCert.Domains, ",")+") failed", err)
 		} else {
@@ -1027,4 +1078,181 @@ func (a *AutoRenewer) HandleSetDNS(w http.ResponseWriter, r *http.Request) {
 
 	utils.SendOK(w)
 
+}
+
+ 
+func dnsChallengeProfileID(name string) string {
+	id := strings.Trim(invalidCAIDCharacters.ReplaceAllString(strings.ToLower(strings.TrimSpace(name)), "-"), "-")
+	if id == "" || id == "http" { return "dns-challenge" }
+	return id
+}
+
+func (a *AutoRenewer) dnsChallengeProfileByID(id string) (DNSChallengeProfile, bool) {
+	for _, profile := range a.RenewerConfig.DNSChallengeProfiles {
+		if profile.ID == id { return profile, true }
+	}
+	return DNSChallengeProfile{}, false
+}
+
+// DNSChallengeProfileFor returns a profile by its stable identifier.
+func (a *AutoRenewer) DNSChallengeProfileFor(id string) (DNSChallengeProfile, bool) {
+	return a.dnsChallengeProfileByID(id)
+}
+
+func (a *AutoRenewer) uniqueDNSChallengeProfileID(name string) string {
+	base, id := dnsChallengeProfileID(name), dnsChallengeProfileID(name)
+	for suffix := 2; ; suffix++ {
+		if _, ok := a.dnsChallengeProfileByID(id); !ok { return id }
+		id = fmt.Sprintf("%s-%d", base, suffix)
+	}
+}
+
+// HandleDNSChallengeProfiles manages reusable DNS-01 profiles. Credentials are
+// persisted separately from the public profile list.
+func (a *AutoRenewer) HandleDNSChallengeProfiles(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		profiles := make([]DNSChallengeProfile, len(a.RenewerConfig.DNSChallengeProfiles))
+		copy(profiles, a.RenewerConfig.DNSChallengeProfiles)
+		for i := range profiles {
+			profiles[i].HasCredentials = a.AcmeHandler != nil && a.AcmeHandler.Database != nil &&
+				a.AcmeHandler.Database.TableExists("acme") &&
+				a.AcmeHandler.Database.KeyExists("acme", dnsProfileCredentialsKey(profiles[i].ID))
+		}
+		response := dnsChallengeProfileResponse{Profiles: profiles, Assignments: a.RenewerConfig.DNSChallengeAssignments}
+		if response.Assignments == nil { response.Assignments = map[string]string{} }
+		js, _ := json.Marshal(response)
+		utils.SendJSONResponse(w, string(js))
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "405 - Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	action, _ := utils.PostPara(r, "action")
+	switch action {
+	case "save":
+		id, _ := utils.PostPara(r, "id")
+		name, _ := utils.PostPara(r, "name")
+		provider, _ := utils.PostPara(r, "provider")
+		credentials, _ := utils.PostPara(r, "credentials")
+		dnsServers, _ := utils.PostPara(r, "dnsCustom")
+		name, provider = strings.TrimSpace(name), strings.TrimSpace(provider)
+		if name == "" || provider == "" {
+			utils.SendErrorResponse(w, "Profile name and DNS provider are required")
+			return
+		}
+		profile := DNSChallengeProfile{ID:id, Name:name, Provider:provider, DNSServers:strings.TrimSpace(dnsServers)}
+		if id != "" {
+			if oldProfile, ok := a.dnsChallengeProfileByID(id); ok && oldProfile.Provider != provider && credentials == "" {
+				utils.SendErrorResponse(w, "New DNS credentials are required when changing the provider")
+				return
+			}
+		}
+		if id == "" {
+			profile.ID = a.uniqueDNSChallengeProfileID(name)
+			a.RenewerConfig.DNSChallengeProfiles = append(a.RenewerConfig.DNSChallengeProfiles, profile)
+		} else {
+			found := false
+			for i := range a.RenewerConfig.DNSChallengeProfiles {
+				if a.RenewerConfig.DNSChallengeProfiles[i].ID == id {
+					a.RenewerConfig.DNSChallengeProfiles[i] = profile
+					found = true
+					break
+				}
+			}
+			if !found { utils.SendErrorResponse(w, "DNS challenge profile not found"); return }
+		}
+		if !a.AcmeHandler.Database.TableExists("acme") {
+			if err := a.AcmeHandler.Database.NewTable("acme"); err != nil {
+				utils.SendErrorResponse(w, "Failed to initialize DNS profile storage: "+err.Error())
+				return
+			}
+		}
+		if err := a.AcmeHandler.Database.Write("acme", dnsProfileProviderKey(profile.ID), provider); err != nil {
+			utils.SendErrorResponse(w, "Failed to save DNS provider: "+err.Error())
+			return
+		}
+		if credentials != "" {
+			if err := a.AcmeHandler.Database.Write("acme", dnsProfileCredentialsKey(profile.ID), credentials); err != nil {
+				utils.SendErrorResponse(w, "Failed to save DNS credentials: "+err.Error())
+				return
+			}
+		}
+		if err := a.saveRenewConfigToFile(); err != nil { utils.SendErrorResponse(w, err.Error()); return }
+		profile.HasCredentials = a.AcmeHandler.Database.TableExists("acme") && a.AcmeHandler.Database.KeyExists("acme", dnsProfileCredentialsKey(profile.ID))
+		js, _ := json.Marshal(profile)
+		utils.SendJSONResponse(w, string(js))
+	case "assign":
+		filename, _ := utils.PostPara(r, "filename")
+		id, _ := utils.PostPara(r, "id")
+		if filename == "" || filepath.Base(filename) != filename { utils.SendErrorResponse(w, "Invalid certificate filename"); return }
+		if id != "" {
+			if _, ok := a.dnsChallengeProfileByID(id); !ok { utils.SendErrorResponse(w, "DNS challenge profile not found"); return }
+		}
+		if a.RenewerConfig.DNSChallengeAssignments == nil { a.RenewerConfig.DNSChallengeAssignments = map[string]string{} }
+		if id == "" { a.RenewerConfig.DNSChallengeAssignments[filename] = "http" } else { a.RenewerConfig.DNSChallengeAssignments[filename] = id }
+		if err := a.saveRenewConfigToFile(); err != nil { utils.SendErrorResponse(w, err.Error()); return }
+		utils.SendOK(w)
+	case "delete":
+		id, _ := utils.PostPara(r, "id")
+		for filename, assignedID := range a.RenewerConfig.DNSChallengeAssignments {
+			if assignedID == id { utils.SendErrorResponse(w, "DNS challenge profile is assigned to "+filename); return }
+		}
+		filtered := make([]DNSChallengeProfile, 0, len(a.RenewerConfig.DNSChallengeProfiles))
+		found := false
+		for _, profile := range a.RenewerConfig.DNSChallengeProfiles {
+			if profile.ID == id { found = true; continue }
+			filtered = append(filtered, profile)
+		}
+		if !found { utils.SendErrorResponse(w, "DNS challenge profile not found"); return }
+		a.RenewerConfig.DNSChallengeProfiles = filtered
+		if err := a.saveRenewConfigToFile(); err != nil { utils.SendErrorResponse(w, err.Error()); return }
+		if a.AcmeHandler != nil && a.AcmeHandler.Database != nil && a.AcmeHandler.Database.TableExists("acme") {
+			a.AcmeHandler.Database.Delete("acme", dnsProfileCredentialsKey(id))
+			a.AcmeHandler.Database.Delete("acme", dnsProfileProviderKey(id))
+		}
+		utils.SendOK(w)
+	default:
+		utils.SendErrorResponse(w, "Invalid action")
+	}
+}
+
+func dnsProfileCredentialsKey(id string) string { return "dns_profile_" + id + "_credentials" }
+func dnsProfileProviderKey(id string) string { return "dns_profile_" + id + "_provider" }
+
+func (a *AutoRenewer) migrateLegacyDNSProfiles() bool {
+	changed := false
+	if a.RenewerConfig.DNSChallengeAssignments == nil {
+		a.RenewerConfig.DNSChallengeAssignments = map[string]string{}
+		changed = true
+	}
+	for filename, profileID := range a.RenewerConfig.DNSChallengeAssignments {
+		_, profileExists := a.dnsChallengeProfileByID(profileID)
+		if profileID == "http" { profileExists = true }
+		if !a.hasCertificateKeyPair(filename) || !profileExists {
+			delete(a.RenewerConfig.DNSChallengeAssignments, filename)
+			changed = true
+		}
+	}
+	if a.AcmeHandler == nil || a.AcmeHandler.Database == nil || !a.AcmeHandler.Database.TableExists("acme") { return changed }
+	entries, err := os.ReadDir(a.CertFolder)
+	if err != nil { return false }
+	for _, entry := range entries {
+		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" { continue }
+		certificateName := strings.TrimSuffix(entry.Name(), ".json")
+		if !a.hasCertificateKeyPair(certificateName) || a.RenewerConfig.DNSChallengeAssignments[certificateName] != "" { continue }
+		info, err := LoadCertInfoJSON(filepath.Join(a.CertFolder, entry.Name()))
+		if err != nil || !info.UseDNS { continue }
+		var provider, credentials string
+		if a.AcmeHandler.Database.Read("acme", certificateName+"_dns_provider", &provider) != nil { continue }
+		_ = a.AcmeHandler.Database.Read("acme", certificateName+"_dns_credentials", &credentials)
+		profileName := "Legacy - " + certificateName
+		profile := DNSChallengeProfile{ID:a.uniqueDNSChallengeProfileID(profileName), Name:profileName, Provider:provider, DNSServers:strings.Join(info.DNSServers, ",")}
+		a.RenewerConfig.DNSChallengeProfiles = append(a.RenewerConfig.DNSChallengeProfiles, profile)
+		a.RenewerConfig.DNSChallengeAssignments[certificateName] = profile.ID
+		a.AcmeHandler.Database.Write("acme", dnsProfileProviderKey(profile.ID), provider)
+		if credentials != "" { a.AcmeHandler.Database.Write("acme", dnsProfileCredentialsKey(profile.ID), credentials) }
+		changed = true
+	}
+	return changed
 }

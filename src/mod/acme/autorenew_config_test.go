@@ -316,3 +316,83 @@ func TestLegacyACMEStateMigratesOnlyToDefaultProfile(t *testing.T) {
 		t.Fatal("legacy EAB credentials were shared after changing the default profile")
 	}
 }
+
+
+func TestAssignCertificateProfilesStoresStableDNSProfileID(t *testing.T) {
+	tempDir := t.TempDir()
+	configPath := filepath.Join(tempDir, "acme_conf.json")
+	renewer := &AutoRenewer{
+		ConfigFilePath: configPath,
+		RenewerConfig: &AutoRenewConfig{
+			CertificateAuthorities: []CertificateAuthority{
+				{ID: "public-ca", Name: "Public CA", Type: "Let's Encrypt", Email: "admin@example.com"},
+			},
+			DNSChallengeProfiles: []DNSChallengeProfile{
+				{ID: "cloudflare-prod", Name: "Cloudflare Production", Provider: "cloudflare"},
+			},
+		},
+	}
+
+	if err := renewer.AssignCertificateProfiles("example.com", "public-ca", "cloudflare-prod"); err != nil {
+		t.Fatal(err)
+	}
+	if got := renewer.RenewerConfig.CertificateAuthorityAssignments["example.com"]; got != "public-ca" {
+		t.Fatalf("unexpected CA assignment: %q", got)
+	}
+	if got := renewer.RenewerConfig.DNSChallengeAssignments["example.com"]; got != "cloudflare-prod" {
+		t.Fatalf("unexpected DNS profile assignment: %q", got)
+	}
+
+	if err := renewer.AssignCertificateProfiles("http.example.com", "public-ca", ""); err != nil {
+		t.Fatal(err)
+	}
+	if got := renewer.RenewerConfig.DNSChallengeAssignments["http.example.com"]; got != "http" {
+		t.Fatalf("expected explicit HTTP challenge assignment, got %q", got)
+	}
+}
+
+
+func TestLegacyDNSChallengeSettingsMigrateToReusableProfile(t *testing.T) {
+	tempDir := t.TempDir()
+	db, err := database.NewDatabase(filepath.Join(tempDir, "system.db"), dbinc.BackendLevelDB)
+	if err != nil { t.Fatal(err) }
+	defer db.Close()
+	if err := db.NewTable("acme"); err != nil { t.Fatal(err) }
+
+	if err := db.Write("acme", "legacy.example_dns_provider", "cloudflare"); err != nil { t.Fatal(err) }
+	if err := db.Write("acme", "legacy.example_dns_credentials", `{"DNS_API_TOKEN":"secret"}`); err != nil { t.Fatal(err) }
+
+	if err := os.WriteFile(filepath.Join(tempDir, "legacy.example.pem"), []byte("certificate"), 0600); err != nil { t.Fatal(err) }
+	if err := os.WriteFile(filepath.Join(tempDir, "legacy.example.key"), []byte("private key"), 0600); err != nil { t.Fatal(err) }
+	certificateInfo := []byte(`{"dns":true,"dnsServers":["1.1.1.1:53"]}`)
+	if err := os.WriteFile(filepath.Join(tempDir, "legacy.example.json"), certificateInfo, 0600); err != nil { t.Fatal(err) }
+
+	configPath := filepath.Join(tempDir, "acme_conf.json")
+	config := AutoRenewConfig{
+		RenewAll: true,
+		CertificateAuthorities: []CertificateAuthority{
+			{ID: "public", Name: "Public", Type: "Let's Encrypt", Email: "admin@example.com"},
+		},
+		DefaultCertificateAuthority: "public",
+	}
+	content, err := json.Marshal(config)
+	if err != nil { t.Fatal(err) }
+	if err := os.WriteFile(configPath, content, 0600); err != nil { t.Fatal(err) }
+
+	testLogger, _ := logger.NewFmtLogger()
+	handler := &ACMEHandler{Database: db, Logger: testLogger}
+	renewer, err := NewAutoRenewer(configPath, tempDir, 86400, 30, handler, testLogger)
+	if err != nil { t.Fatal(err) }
+
+	profileID := renewer.RenewerConfig.DNSChallengeAssignments["legacy.example"]
+	if profileID == "" || profileID == "http" { t.Fatalf("legacy DNS challenge was not assigned: %q", profileID) }
+	profile, ok := renewer.DNSChallengeProfileFor(profileID)
+	if !ok || profile.Provider != "cloudflare" || profile.DNSServers != "1.1.1.1:53" {
+		t.Fatalf("legacy DNS profile was not migrated correctly: %#v", profile)
+	}
+	var credentials string
+	if err := db.Read("acme", dnsProfileCredentialsKey(profileID), &credentials); err != nil {
+		t.Fatal(err)
+	}
+	if credentials != `{"DNS_API_TOKEN":"secret"}` { t.Fatal("legacy DNS credentials were not copied to the profile") }
+}
