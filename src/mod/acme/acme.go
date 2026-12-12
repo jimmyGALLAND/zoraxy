@@ -238,16 +238,15 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 			return false, errors.New("DNS Provider and DNS Credential configuration required for ACME Provider (Error -1)")
 		}
 
-		if !a.Database.KeyExists("acme", certificateName+"_dns_provider") || !a.Database.KeyExists("acme", certificateName+"_dns_credentials") {
-			return false, errors.New("DNS Provider and DNS Credential configuration required for ACME Provider (Error -2)")
-		}
-
 		var dnsCredentials string
 		credentialKey := certificateName + "_dns_credentials"
 		providerKey := certificateName + "_dns_provider"
-		if dnsProfileID != "" {
+		if dnsProfileID != "" && dnsProfileID != "http" {
 			credentialKey = "dns_profile_" + dnsProfileID + "_credentials"
 			providerKey = "dns_profile_" + dnsProfileID + "_provider"
+		}
+		if !a.Database.KeyExists("acme", providerKey) || !a.Database.KeyExists("acme", credentialKey) {
+			return false, errors.New("DNS Provider and DNS Credential configuration required for the selected DNS Challenge profile")
 		}
 		err := a.Database.Read("acme", credentialKey, &dnsCredentials)
 		if err != nil {
