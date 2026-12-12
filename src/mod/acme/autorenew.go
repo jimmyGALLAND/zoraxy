@@ -1142,6 +1142,12 @@ func (a *AutoRenewer) HandleDNSChallengeProfiles(w http.ResponseWriter, r *http.
 			return
 		}
 		profile := DNSChallengeProfile{ID:id, Name:name, Provider:provider, DNSServers:strings.TrimSpace(dnsServers)}
+		if id != "" {
+			if oldProfile, ok := a.dnsChallengeProfileByID(id); ok && oldProfile.Provider != provider && credentials == "" {
+				utils.SendErrorResponse(w, "New DNS credentials are required when changing the provider")
+				return
+			}
+		}
 		if id == "" {
 			profile.ID = a.uniqueDNSChallengeProfileID(name)
 			a.RenewerConfig.DNSChallengeProfiles = append(a.RenewerConfig.DNSChallengeProfiles, profile)
@@ -1190,6 +1196,7 @@ func (a *AutoRenewer) HandleDNSChallengeProfiles(w http.ResponseWriter, r *http.
 		if err := a.saveRenewConfigToFile(); err != nil { utils.SendErrorResponse(w, err.Error()); return }
 		if a.AcmeHandler != nil && a.AcmeHandler.Database != nil && a.AcmeHandler.Database.TableExists("acme") {
 			a.AcmeHandler.Database.Delete("acme", dnsProfileCredentialsKey(id))
+			a.AcmeHandler.Database.Delete("acme", dnsProfileProviderKey(id))
 		}
 		utils.SendOK(w)
 	default:
