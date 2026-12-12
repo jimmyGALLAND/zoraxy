@@ -434,6 +434,10 @@
             var allEmailsConfigured = certificateAuthorities.length > 0 && certificateAuthorities.every(function(authority){ return (authority.email || "").trim() !== ""; });
             updateEmailGate(allEmailsConfigured);
             renderCertificateAuthorities();
+            // Keep the certificate-list CA selectors in sync when a profile is renamed.
+            if (typeof window.initManagedDomainCertificateList === "function") {
+                window.initManagedDomainCertificateList();
+            }
             if (callback){ callback(); }
         });
     }
