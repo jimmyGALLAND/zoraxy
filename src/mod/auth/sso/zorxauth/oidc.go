@@ -412,20 +412,10 @@ func (p *oidcProvider) handleLogout(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Accept the primary proxy hostname and its configured aliases. The OIDC
-	// client remains bound to the primary proxy domain; aliases only extend
-	// which public hostnames may be used for the post-logout landing URI.
+	// The OIDC client is bound to its registered primary proxy hostname.
+	// AuthRouter does not own the proxy endpoint registry, so only the exact
+	// configured hostname can be validated here.
 	proxyHostAllowed := strings.EqualFold(postLogoutURI.Hostname(), client.ProxyDomain)
-	if !proxyHostAllowed {
-		if proxyEndpoint, proxyErr := p.router.GetProxyEndpointById(client.ProxyDomain, false); proxyErr == nil {
-			for _, alias := range proxyEndpoint.MatchingDomainAlias {
-				if strings.EqualFold(postLogoutURI.Hostname(), alias) {
-					proxyHostAllowed = true
-					break
-				}
-			}
-		}
-	}
 
 	if postLogoutURI.Scheme != "https" || postLogoutURI.Host == "" ||
 		postLogoutURI.User != nil || postLogoutURI.Fragment != "" ||
