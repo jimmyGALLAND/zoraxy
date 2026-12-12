@@ -388,6 +388,7 @@
     function editDNSChallengeProfile(id) {
       var profile = dnsProfiles.find(function(item){ return item.id === id; });
       if (!profile) { return; }
+      selectDNSProfileForNewCertificate = false;
       editingDNSProfileID = profile.id;
       suppressDNSProfileManagerChange = true;
       $("#dnsProfileManagerSelect").dropdown("set selected", profile.id);
