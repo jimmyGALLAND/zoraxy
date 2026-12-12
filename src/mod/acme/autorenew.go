@@ -1214,7 +1214,9 @@ func (a *AutoRenewer) migrateLegacyDNSProfiles() bool {
 		changed = true
 	}
 	for filename, profileID := range a.RenewerConfig.DNSChallengeAssignments {
-		if !a.hasCertificateKeyPair(filename) || (profileID != "http" && func() bool { _, ok := a.dnsChallengeProfileByID(profileID); return !ok }()) {
+		_, profileExists := a.dnsChallengeProfileByID(profileID)
+		if profileID == "http" { profileExists = true }
+		if !a.hasCertificateKeyPair(filename) || !profileExists {
 			delete(a.RenewerConfig.DNSChallengeAssignments, filename)
 			changed = true
 		}
