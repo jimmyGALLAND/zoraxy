@@ -178,6 +178,8 @@ func AcmeCheckAndHandleRenewCertificate(w http.ResponseWriter, r *http.Request) 
 			}
 			r.Form.Set("dns", "true")
 			r.Form.Set("dnsServers", profile.DNSServers)
+		} else if dnsProfileID == "http" {
+			r.Form.Set("dns", "false")
 		} else {
 			r.Form.Set("dns", "false")
 		}
