@@ -307,7 +307,10 @@
         challengeMenu.append($("<div class='item'>").attr("data-value", "__add__").text("Add DNS Challenge Profile"));
         $("#dnsChallengeProfile").dropdown("refresh");
         var selectedChallengeID = $("#dnsChallengeProfile").dropdown("get value");
-        if (selectedChallengeID && !dnsProfiles.some(function(p){ return p.id === selectedChallengeID; })) {
+        if (selectedChallengeID && dnsProfiles.some(function(p){ return p.id === selectedChallengeID; })) {
+          // Re-select the stable ID so a renamed profile gets its refreshed label.
+          $("#dnsChallengeProfile").dropdown("set selected", selectedChallengeID);
+        } else if (selectedChallengeID) {
           $("#dnsChallengeProfile").dropdown("set selected", "");
         }
 
