@@ -328,10 +328,11 @@
     function initManagedDomainCertificateList() {
         $.get("/api/acme/autoRenew/ca", function(config) {
             certificateAuthorityConfig = config || certificateAuthorityConfig;
-            loadManagedDomainCertificateList();
-        }).fail(function() {
-            loadManagedDomainCertificateList();
-        });
+            $.get("/api/acme/autoRenew/dnsProfiles", function(dnsConfig) {
+                certificateDNSConfig = dnsConfig || certificateDNSConfig;
+                loadManagedDomainCertificateList();
+            }).fail(function() { loadManagedDomainCertificateList(); });
+        }).fail(function() { loadManagedDomainCertificateList(); });
     }
 
     function loadManagedDomainCertificateList() {
@@ -379,7 +380,14 @@
                             </select>
                         </td>
                         <td>${entry.IsFallback ? "<i class='green check icon'></i>" : ""}</td>
-                        <td><i class="${entry.UseDNS ? "green check" : "red times"} icon"></i></td>
+                        <td>
+                            <select class="ui compact dropdown" onchange="assignCertificateDNSProfile('${escapeCertificateHTML(entry.Filename)}', this.value);">
+                                <option value="">HTTP Challenge</option>
+                                ${(certificateDNSConfig.profiles || []).map(profile =>
+                                    '<option value="' + escapeCertificateHTML(profile.id) + '" ' + ((certificateDNSConfig.assignments || {})[entry.Filename] === profile.id ? 'selected' : '') + '>' + escapeCertificateHTML(profile.name) + '</option>'
+                                ).join("")}
+                            </select>
+                        </td>
                         <td>
                             <button title="Set as Default / Fallback Certificate"
                                 class="ui mini basic button ${entry.IsFallback ? "disabled" : ""}"
@@ -411,6 +419,35 @@
         });
     }
     var certificateAuthorityConfig = { authorities: [], assignments: {}, defaultAuthority: "" };
+    var certificateDNSConfig = { profiles: [], assignments: {} };
+
+    function escapeCertificateHTML(value) {
+        return String(value || "").replace(/[&<>"']/g, function(character) {
+            return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[character];
+        });
+    }
+
+    function assignCertificateDNSProfile(filename, profileID) {
+        $.cjax({
+            url: "/api/acme/autoRenew/dnsProfiles",
+            method: "POST",
+            data: { action: "assign", filename: filename, id: profileID },
+            success: function(response) {
+                if (response.error !== undefined) {
+                    msgbox(response.error, false, 5000);
+                    initManagedDomainCertificateList();
+                } else {
+                    certificateDNSConfig.assignments = certificateDNSConfig.assignments || {};
+                    if (profileID) { certificateDNSConfig.assignments[filename] = profileID; }
+                    else { delete certificateDNSConfig.assignments[filename]; }
+                }
+            },
+            error: function() {
+                msgbox("Failed to update DNS challenge profile", false, 5000);
+                initManagedDomainCertificateList();
+            }
+        });
+    }
 
     function assignCertificateAuthority(filename, authorityID) {
         $.cjax({
