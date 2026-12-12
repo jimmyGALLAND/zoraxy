@@ -236,7 +236,7 @@
                 return;
             }
 
-            let filename = "";
+            let certificateFilename = filename || "";
             let email = authority.email || "";
             if (email == ""){
                 msgbox("Unable to obtain certificate: ACME email not set for " + authority.name, false, 8000);
@@ -246,17 +246,17 @@
                 return;
             }
 
-            if (filename == undefined || filename.trim() == "") {
+            if (certificateFilename.trim() == "") {
                 if (!domains.includes(",")) {
-                    filename = domains;
+                    certificateFilename = domains;
                 } else {
                     // For multiple domains, use the first domain
                     // as the default certificate name
-                    filename = domains.split(",")[0].trim();
+                    certificateFilename = domains.split(",")[0].trim();
                 }
             }
             //Filename cannot contain wildcards, and wildcards are possible with DNS challenges
-            filename = filename.replace("*", "_");
+            certificateFilename = certificateFilename.replace("*", "_");
 
             let requestCert = function(caName, caURL="", skipTLSValue=false){
                 $.ajax({
@@ -264,7 +264,7 @@
                     method: "GET",
                     data: {
                         domains: domains,
-                        filename: filename,
+                        filename: certificateFilename,
                         email: email,
                         ca: caName,
                         caProfile: authority.id,
