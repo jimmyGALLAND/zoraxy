@@ -282,6 +282,7 @@
 
   <div class="field" style="margin-top:1.5rem;">
     <button id="obtainButton" class="ui basic button" type="button"><i class="yellow refresh icon"></i> Get Certificate</button>
+    <button id="cancelObtainButton" class="ui red basic button" type="button" style="display:none;"><i class="stop icon"></i> Cancel request</button>
   </div>
   <div class="ui divider"></div>
   <small>First time setting up HTTPS?<br>Try out our <a href="../tools/https.html" target="_blank">wizard</a></small>
@@ -303,6 +304,7 @@
     let suppressDNSProfileManagerChange = false;
     let selectDNSProfileForNewCertificate = false;
     let suppressCAProfileManagerChange = false;
+    let activeCertificateRequest = null;
 
     function loadACMEProfiles(selectedID, selectForCertificate) {
       $.get("/api/acme/autoRenew/ca", function(data) {
@@ -821,6 +823,13 @@
     }
     initDomainFileList();
 
+    // Abort the active HTTP request; the server uses r.Context() to stop ACME.
+    $("#cancelObtainButton").click(function() {
+      if (activeCertificateRequest) {
+        activeCertificateRequest.abort();
+      }
+    });
+
     // Button click event handler for obtaining certificate
     $("#obtainButton").click(function() {
       $("#obtainButton").addClass("loading").addClass("disabled");
@@ -1014,7 +1023,8 @@
       var disableRecursiveNss = $("#disableRecursiveNssCheckbox")[0].checked;
       var disableAuthoritativeNss = $("#disableAuthoritativeNssCheckbox")[0].checked;
 
-      $.ajax({
+      $("#cancelObtainButton").show();
+      activeCertificateRequest = $.ajax({
         url: "/api/acme/obtainCert",
         method: "GET",
         data: {
@@ -1042,10 +1052,18 @@
             if (callback) { callback(true); }
           }
         },
-        error: function() {
-          $("#obtainButton").removeClass("loading").removeClass("disabled");
-          parent.msgbox("Failed to obtain certificate", false, 6000);
+        error: function(xhr, status) {
+          if (status === "abort") {
+            parent.msgbox("Certificate request cancelled", false, 6000);
+          } else {
+            parent.msgbox("Failed to obtain certificate", false, 6000);
+          }
           if (callback) { callback(false); }
+        },
+        complete: function() {
+          activeCertificateRequest = null;
+          $("#cancelObtainButton").hide();
+          $("#obtainButton").removeClass("loading").removeClass("disabled");
         }
       });
     }
