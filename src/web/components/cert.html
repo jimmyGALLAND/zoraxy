@@ -343,6 +343,17 @@
                 cache: "no-store"
             });
             if (!response.ok) throw new Error("HTTP " + response.status + " " + response.statusText);
+            var contentType = response.headers.get("content-type") || "";
+            if (contentType.indexOf("text/event-stream") === -1) {
+                var errorBody = await response.text();
+                try {
+                    var parsedError = JSON.parse(errorBody);
+                    throw new Error(parsedError.error || parsedError.message || errorBody);
+                } catch (parseError) {
+                    if (parseError instanceof SyntaxError) throw new Error(errorBody || "Unexpected response from ACME server.");
+                    throw parseError;
+                }
+            }
             if (!response.body || !response.body.getReader) {
                 var fallback = await response.text();
                 throw new Error(fallback || "Streaming response is not supported by this browser.");
