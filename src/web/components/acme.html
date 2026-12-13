@@ -41,16 +41,68 @@
         font-weight: 600;
         padding: 0.65em !important;
     }
-    #acme .acme-renew-cert-row { display: flex; align-items: center; gap: 0.8em; flex-wrap: wrap; }
+    #acme .acme-renew-cert-row { display: flex; align-items: center; gap: 0.55em; flex-wrap: wrap; overflow: visible; }
     #acme .acme-renew-cert-item.ui.label {
-        cursor: grab;
-        white-space: normal;
-        line-height: 1.5;
-        max-width: 100%;
+        position: relative;
+        display: inline-flex;
+        align-items: center;
+        gap: 0.55em;
+        box-sizing: border-box;
+        height: 2.7em;
         min-width: 12em;
+        max-width: 100%;
+        padding: 0.45em 0.65em;
+        white-space: nowrap;
+        line-height: 1;
+        overflow: visible;
+        cursor: grab;
         user-select: none;
+        z-index: 1;
     }
     #acme .acme-renew-cert-item.ui.label:active { cursor: grabbing; }
+    #acme .acme-renew-cert-item .acme-renew-cert-primary {
+        display: inline-block;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    #acme .acme-renew-cert-item .acme-renew-alt-toggle {
+        flex: 0 0 auto;
+        margin: 0;
+        padding: 0.2em;
+        cursor: pointer;
+        color: #70aee8;
+    }
+    #acme .acme-renew-cert-item .acme-renew-alt-list {
+        display: none;
+        position: absolute;
+        right: 0;
+        bottom: calc(100% + 0.35em);
+        z-index: 1000;
+        box-sizing: border-box;
+        min-width: 100%;
+        max-width: 24em;
+        max-height: 10em;
+        overflow-y: auto;
+        overflow-x: hidden;
+        padding: 0.55em 0.75em;
+        border: 1px solid rgba(34,36,38,.2);
+        border-radius: 0.25em;
+        background: #fff;
+        color: #70aee8;
+        box-shadow: 0 2px 8px rgba(0,0,0,.2);
+        white-space: normal;
+        font-weight: normal;
+        line-height: 1.45;
+        cursor: default;
+    }
+    #acme .acme-renew-cert-item .acme-renew-alt-list .acme-renew-cert-alias {
+        display: block;
+        overflow-wrap: anywhere;
+        color: #70aee8;
+    }
+    #acme .acme-renew-cert-item.alt-list-open { z-index: 1001; }
     #acme .acme-renew-cert-item.selected {
         background: #d7f2df !important;
         border-color: #75c58c !important;
@@ -290,12 +342,18 @@
             .attr("data-filename", filename)
             .attr("data-side", side);
         var isExpired = record.domains.some(function(domain){ return expiredDomains.indexOf(domain) !== -1; });
-        var primary = $("<div>").text(record.domains.length ? record.domains[0] : filename);
+        var primary = $("<span class='acme-renew-cert-primary'>").text(record.domains.length ? record.domains[0] : filename);
         if (isExpired) { primary.addClass("expiredDomain"); }
         item.append(primary);
-        record.domains.slice(1).forEach(function(domain) {
-            item.append($("<div class='acme-renew-cert-alias'>").text(domain));
-        });
+        var aliases = record.domains.slice(1);
+        if (aliases.length) {
+            item.append($("<i class='info circle icon acme-renew-alt-toggle' title='Show alternative domain names'>"));
+            var altList = $("<div class='acme-renew-alt-list'>");
+            aliases.forEach(function(domain) {
+                altList.append($("<span class='acme-renew-cert-alias'>").text(domain));
+            });
+            item.append(altList);
+        }
         if (renewSelectedCertificates[filename]) { item.addClass("selected"); }
         return item;
     }
@@ -367,7 +425,22 @@
 
     function bindRenewPolicyInteractions() {
         $(document).off(".acmeRenewBoard");
+        $(document).on("click.acmeRenewBoard",".acme-renew-alt-toggle",function(event){
+            event.preventDefault();
+            event.stopPropagation();
+            var item = $(this).closest(".acme-renew-cert-item");
+            var list = item.children(".acme-renew-alt-list");
+            var wasOpen = list.is(":visible");
+            $(".acme-renew-cert-item").removeClass("alt-list-open").children(".acme-renew-alt-list").hide();
+            if (!wasOpen) {
+                item.addClass("alt-list-open");
+                list.show();
+            }
+        });
         $(document).on("click.acmeRenewBoard",".acme-renew-cert-item",function(event){ event.preventDefault(); selectRenewCertificate($(this).attr("data-filename"),$(this).attr("data-side"),event); });
+        $(document).on("click.acmeRenewBoard",function(){
+            $(".acme-renew-cert-item").removeClass("alt-list-open").children(".acme-renew-alt-list").hide();
+        });
         $(document).on("dblclick.acmeRenewBoard",".acme-renew-cert-item",function(event){ event.preventDefault(); var filename=$(this).attr("data-filename"), side=$(this).attr("data-side"); moveRenewCertificates(side,side==="disabled"?"enabled":"disabled",[filename]); });
         $(document).on("dragstart.acmeRenewBoard",".acme-renew-cert-item",function(event){ draggedRenewCertificate=$(this).attr("data-filename"); event.originalEvent.dataTransfer.setData("text/plain",draggedRenewCertificate); event.originalEvent.dataTransfer.effectAllowed="move"; });
         $(document).on("dragover.acmeRenewBoard","#acmeRenewDisabledList, #acmeRenewEnabledList",function(event){ event.preventDefault(); event.originalEvent.dataTransfer.dropEffect="move"; });
