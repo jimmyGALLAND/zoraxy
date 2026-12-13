@@ -845,7 +845,8 @@
     
     // CA selection is independent from profile editing. Only the manager edits custom CAs.
 
-    function renderDNSProviderCredentials(providerName, hasStoredCredentials) {
+    function renderDNSProviderCredentials(providerName, hasStoredCredentials, publicCredentials) {
+      publicCredentials = publicCredentials || {};
       if (!providerName) {
         $("#dnsCredentialsField").hide();
         $("#dnsProviderAPIFields").empty();
@@ -860,12 +861,13 @@
         let optionalFieldsHTML = "";
         for (const [key, datatype] of Object.entries(data)) {
           const storedPlaceholder = hasStoredCredentials ? "Stored value (leave empty to keep)" : "";
+          const isSensitive = /key|password|token|secret/i.test(key);
           if (datatype == "int"){
             let defaultValue = 10;
             if (key == "HTTPTimeout"){ defaultValue = 300; }
             $("#dnsProviderAPIFields").append(`<div class="ui fluid labeled dnsConfigField input typeint" key="${key}" style="margin-top: 0.2em;">
               <div class="ui basic blue label" style="font-weight: 300;">${key}</div>
-              <input type="number" ${hasStoredCredentials ? 'placeholder="' + storedPlaceholder + '"' : 'value="' + defaultValue + '"'}>
+              <input type="${isSensitive ? 'password' : 'number'}" ${hasStoredCredentials && isSensitive ? 'placeholder="' + storedPlaceholder + '"' : 'value="' + defaultValue + '"'}>
             </div>`);
           } else if (datatype == "bool"){
             booleanFieldsHTML += (`<div class="ui checkbox dnsConfigField" key="${key}" style="margin-top: 1em !important; padding-left: 0.4em;">
@@ -879,13 +881,13 @@
             else if (key == "PropagationTimeout"){ defaultIntValue = 600; defaultMinValue = 30; }
             optionalFieldsHTML += (`<div class="ui fluid labeled dnsConfigField small input" key="${key}" style="margin-top: 0.2em;">
               <div class="ui basic blue label" style="font-weight: 300;">${key}</div>
-              <input type="number" min="${defaultMinValue}" ${hasStoredCredentials ? 'placeholder="' + storedPlaceholder + '"' : 'value="' + defaultIntValue + '"'}>
+              <input type="${isSensitive ? 'password' : 'number'}" min="${defaultMinValue}" ${hasStoredCredentials && isSensitive ? 'placeholder="' + storedPlaceholder + '"' : 'value="' + defaultIntValue + '"'}>
               <div class="ui basic label" style="font-weight: 300;">secs</div>
             </div>`);
           } else {
             $("#dnsProviderAPIFields").append(`<div class="ui fluid labeled input dnsConfigField" key="${key}" style="margin-top: 0.2em;">
               <div class="ui basic label" style="font-weight: 300;">${key}</div>
-              <input type="text" placeholder="${storedPlaceholder}">
+              <input type="${isSensitive ? 'password' : 'text'}" placeholder="${isSensitive ? storedPlaceholder : ''}">
             </div>`);
           }
         }
@@ -893,6 +895,18 @@
         $("#dnsProviderAPIFields").append(booleanFieldsHTML);
         if (booleanFieldsHTML != "") { $("#dnsProviderAPIFields .dnsConfigField.checkbox").checkbox(); }
         $("#dnsProviderAPIFields").append(optionalFieldsHTML);
+        // Restore public values for non-secret fields. Secret values never leave the server.
+        $("#dnsProviderAPIFields .dnsConfigField").each(function(){
+          var field = $(this);
+          var key = field.attr("key");
+          if (!Object.prototype.hasOwnProperty.call(publicCredentials, key)) { return; }
+          var value = publicCredentials[key];
+          if (field.hasClass("checkbox")) {
+            field.checkbox(value === true ? "set checked" : "set unchecked");
+          } else {
+            field.find("input").val(value == null ? "" : value);
+          }
+        });
         dnsCredentialFormDirty = false;
         $("#dnsProviderAPIFields").off("input.dnsprofile change.dnsprofile")
           .on("input.dnsprofile change.dnsprofile", "input", function(){ dnsCredentialFormDirty = true; });
