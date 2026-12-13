@@ -23,7 +23,35 @@
         overflow-y: auto;
     }
 
+    #legoCertificateModal.ui.modal {
+        background: inherit;
+        color: inherit;
+        width: min(760px, calc(100vw - 2rem));
+    }
+    #legoCertificateModal .content { background: inherit; color: inherit; }
+    #legoCertificateLog {
+        background: rgba(127,127,127,.14);
+        color: inherit;
+        border: 1px solid rgba(127,127,127,.35);
+        border-radius: 4px;
+        padding: 1em;
+        height: min(52vh, 430px);
+        overflow: auto;
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
+        font: 12px/1.5 monospace;
+    }
 </style>
+<div class="ui small modal" id="legoCertificateModal">
+    <div class="header">Getting certificate</div>
+    <div class="content">
+        <p id="legoCertificateStatus">Starting Lego ACME procedure…</p>
+        <pre id="legoCertificateLog" role="log" aria-live="polite"></pre>
+    </div>
+    <div class="actions">
+        <button type="button" class="ui button" id="legoCertificateAction">Cancel</button>
+    </div>
+</div>
 <script src="script/jsrsasign-all-min.js"></script>
 <div class="standardContainer">
     <div class="ui basic segment">
@@ -256,9 +284,117 @@
         Obtain Certificate via ACME
     */
 
-   // Obtain certificate from API, only support one domain
+   var legoCertificateController = null;
+   var legoCertificateFinished = false;
+
+   function appendLegoCertificateLog(line) {
+        var log = document.getElementById("legoCertificateLog");
+        log.textContent += line + "\\n";
+        log.scrollTop = log.scrollHeight;
+   }
+
+   function finishLegoCertificate(state, message, callback) {
+        if (legoCertificateFinished) return;
+        legoCertificateFinished = true;
+        $("#legoCertificateStatus").text(message);
+        $("#legoCertificateAction").text("Close").off("click").on("click", function() {
+            $("#legoCertificateModal").modal("hide");
+        });
+        if (state === "success") {
+            $("#legoCertificateStatus").prepend("✓ ");
+        } else {
+            $("#legoCertificateStatus").prepend("⚠ ");
+        }
+        if (callback) callback(state === "success");
+        legoCertificateController = null;
+   }
+
+   function openLegoCertificateDialog() {
+        legoCertificateFinished = false;
+        $("#legoCertificateLog").text("");
+        $("#legoCertificateStatus").text("Running Lego ACME procedure…");
+        $("#legoCertificateAction").text("Cancel").off("click").on("click", function() {
+            if (!legoCertificateFinished && legoCertificateController) {
+                appendLegoCertificateLog("Cancellation requested by user.");
+                $("#legoCertificateStatus").text("Cancelling…");
+                $("#legoCertificateAction").prop("disabled", true);
+                legoCertificateController.abort();
+            } else {
+                $("#legoCertificateModal").modal("hide");
+            }
+        }).prop("disabled", false);
+        $("#legoCertificateModal").modal({
+            closable: false,
+            autofocus: false,
+            observeChanges: true,
+            onVisible: function() { $("#legoCertificateLog").scrollTop($("#legoCertificateLog")[0].scrollHeight); }
+        }).modal("show");
+   }
+
+   async function streamLegoCertificateRequest(params, callback) {
+        legoCertificateController = new AbortController();
+        openLegoCertificateDialog();
+        try {
+            var query = new URLSearchParams(params);
+            var response = await fetch("/api/acme/obtainCert?" + query.toString(), {
+                method: "GET",
+                headers: { "Accept": "text/event-stream" },
+                signal: legoCertificateController.signal,
+                cache: "no-store"
+            });
+            if (!response.ok) throw new Error("HTTP " + response.status + " " + response.statusText);
+            if (!response.body || !response.body.getReader) {
+                var fallback = await response.text();
+                throw new Error(fallback || "Streaming response is not supported by this browser.");
+            }
+            var reader = response.body.getReader();
+            var decoder = new TextDecoder();
+            var buffer = "";
+            while (true) {
+                var chunk = await reader.read();
+                if (chunk.done) break;
+                buffer += decoder.decode(chunk.value, {stream: true});
+                var blocks = buffer.split("\\n\\n");
+                buffer = blocks.pop();
+                blocks.forEach(function(block) {
+                    var eventName = "message";
+                    var dataLines = [];
+                    block.split("\\n").forEach(function(line) {
+                        if (line.indexOf("event:") === 0) eventName = line.substring(6).trim();
+                        else if (line.indexOf("data:") === 0) dataLines.push(line.substring(5).trimStart());
+                    });
+                    var message = dataLines.join("\\n");
+                    if (eventName === "log") appendLegoCertificateLog(message);
+                    else if (eventName === "success") {
+                        appendLegoCertificateLog(message);
+                        finishLegoCertificate("success", "Certificate retrieved successfully.", callback);
+                    } else if (eventName === "timeout") {
+                        appendLegoCertificateLog(message);
+                        finishLegoCertificate("timeout", "The procedure timed out.", callback);
+                    } else if (eventName === "cancelled") {
+                        appendLegoCertificateLog(message);
+                        finishLegoCertificate("cancelled", "Certificate request cancelled.", callback);
+                    } else if (eventName === "error") {
+                        appendLegoCertificateLog(message);
+                        finishLegoCertificate("error", "Certificate retrieval failed.", callback);
+                    }
+                });
+            }
+            if (!legoCertificateFinished) {
+                finishLegoCertificate("error", "The procedure ended without a final status.", callback);
+            }
+        } catch (error) {
+            if (error.name === "AbortError") {
+                finishLegoCertificate("cancelled", "Certificate request cancelled.", callback);
+            } else {
+                appendLegoCertificateLog("Request error: " + error.message);
+                finishLegoCertificate("error", "Certificate retrieval failed.", callback);
+            }
+        }
+   }
+
+   // Obtain certificate from API and display Lego's live output in a centered dialog.
    function obtainCertificate(domains, filename, dns, usingCa = "Let's Encrypt", callback=undefined) {
-        // Resolve the selected profile, including its own registration email.
         $.get("/api/acme/autoRenew/ca", function(data){
             var authorities = data.authorities || [];
             var assignmentKey = domains.includes(",") ? "" : domains.replace("*", "_");
@@ -266,78 +402,36 @@
             var authority = authorities.find(function(item){
                 return item.id === selectedAuthorityID || item.type === selectedAuthorityID || item.name === selectedAuthorityID;
             });
-            if (!authority){
-                authority = authorities.find(function(item){ return item.id === data.defaultAuthority; });
-            }
-            if (!authority){
+            if (!authority) authority = authorities.find(function(item){ return item.id === data.defaultAuthority; });
+            if (!authority) {
                 msgbox("Unable to obtain certificate: no certificate authority configured", false, 8000);
-                if (callback != undefined){ callback(false); }
+                if (callback) callback(false);
                 return;
             }
 
-            let certificateFilename = filename || "";
-            let email = authority.email || "";
-            if (email == ""){
+            var certificateFilename = (filename || "").trim();
+            var email = authority.email || "";
+            if (!email) {
                 msgbox("Unable to obtain certificate: ACME email not set for " + authority.name, false, 8000);
-                if (callback != undefined){
-                    callback(false);
-                }
+                if (callback) callback(false);
                 return;
             }
-
-            if (certificateFilename.trim() == "") {
-                if (!domains.includes(",")) {
-                    certificateFilename = domains;
-                } else {
-                    // For multiple domains, use the first domain
-                    // as the default certificate name
-                    certificateFilename = domains.split(",")[0].trim();
-                }
-            }
-            //Filename cannot contain wildcards, and wildcards are possible with DNS challenges
+            if (!certificateFilename) certificateFilename = domains.includes(",") ? domains.split(",")[0].trim() : domains;
             certificateFilename = certificateFilename.replace("*", "_");
 
-            let requestCert = function(caName, caURL="", skipTLSValue=false){
-                $.ajax({
-                    url: "/api/acme/obtainCert",
-                    method: "GET",
-                    data: {
-                        domains: domains,
-                        filename: certificateFilename,
-                        email: email,
-                        ca: caName,
-                        caProfile: authority.id,
-                        caURL: caURL,
-                        skipTLS: skipTLSValue,
-                        dns: dns,
-                    },
-                    success: function(response) {
-                        if (response.error) {
-                            console.log("Error:", response.error);
-                            // Show error message
-                            msgbox(response.error, false, 12000);
-                            if (callback != undefined){
-                                callback(false);
-                            }
-                        } else {
-                            console.log("Certificate installed successfully");
-                            // Show success message
-                            msgbox("Certificate installed successfully");
-                            
-                            if (callback != undefined){
-                                callback(true);
-                            }
-                        }
-                    },
-                    error: function(error) {
-                        console.log("Failed to install certificate:", error);
-                    }
-                });
-            }
-
-            requestCert(authority.type, authority.url || "", authority.skipTLS === true);
-
-            
+            streamLegoCertificateRequest({
+                domains: domains,
+                filename: certificateFilename,
+                email: email,
+                ca: authority.type,
+                caProfile: authority.id,
+                caURL: authority.url || "",
+                skipTLS: authority.skipTLS === true ? "true" : "false",
+                dns: dns ? "true" : "false"
+            }, callback);
+        }).fail(function() {
+            msgbox("Unable to load ACME certificate authority settings.", false, 8000);
+            if (callback) callback(false);
         });
     }
 
