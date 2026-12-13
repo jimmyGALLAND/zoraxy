@@ -47,8 +47,8 @@ type CertificateAuthority struct {
 	SkipTLS bool   `json:"skipTLS"`
 }
 
-// DNSChallengeProfile stores reusable DNS-01 provider settings. Credentials are
-// kept in the database and are never included in API responses.
+// DNSChallengeProfile stores reusable DNS-01 provider settings. Sensitive
+// credentials stay in the database; only non-secret settings are exposed to editors.
 type DNSChallengeProfile struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
