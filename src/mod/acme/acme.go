@@ -648,9 +648,39 @@ func (a *ACMEHandler) HandleRenewCertificate(w http.ResponseWriter, r *http.Requ
 
 	caProfileID, _ := utils.PostPara(r, "caProfile")
 	dnsProfileID, _ := utils.PostPara(r, "dnsProfile")
-	result, err := a.ObtainCertWithProfile(cleanedDomains, filename, email, ca, caUrl, skipTLS, dns || dnsProfileID != "", propagationTimeout, dnsServersString, disableRecursiveNssCheck, disableAuthoritativeNssCheck, caProfileID, dnsProfileID)
+
+	streamLogs := strings.Contains(r.Header.Get("Accept"), "text/event-stream")
+	if streamLogs {
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("Connection", "keep-alive")
+		w.Header().Set("X-Accel-Buffering", "no")
+	}
+	writeEvent := func(event, message string) {
+		if !streamLogs { return }
+		message = strings.ReplaceAll(message, "\\r", "")
+		for _, line := range strings.Split(message, "\\n") {
+			_, _ = fmt.Fprintf(w, "event: %s\\ndata: %s\\n\\n", event, line)
+		}
+		if flusher, ok := w.(http.Flusher); ok { flusher.Flush() }
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
+	defer cancel()
+	if streamLogs {
+		ctx = context.WithValue(ctx, acmeLogCallbackKey{}, func(line string) { writeEvent("log", line) })
+		writeEvent("log", "Starting Lego ACME certificate procedure...")
+	}
+	result, err := a.ObtainCertWithProfileContext(ctx, cleanedDomains, filename, email, ca, caUrl, skipTLS, dns || dnsProfileID != "", propagationTimeout, dnsServersString, disableRecursiveNssCheck, disableAuthoritativeNssCheck, caProfileID, dnsProfileID)
 	if err != nil {
+		if streamLogs {
+			if errors.Is(err, context.Canceled) { writeEvent("cancelled", "Certificate request cancelled.") } else if errors.Is(err, context.DeadlineExceeded) { writeEvent("timeout", "The certificate procedure exceeded the 15-minute timeout.") } else { writeEvent("error", err.Error()) }
+			return
+		}
 		utils.SendErrorResponse(w, jsonEscape(err.Error()))
+		return
+	}
+	if streamLogs {
+		if result { writeEvent("success", "Certificate installed successfully.") } else { writeEvent("error", "Lego did not return a certificate.") }
 		return
 	}
 	utils.SendJSONResponse(w, strconv.FormatBool(result))
