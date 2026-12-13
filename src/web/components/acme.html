@@ -39,16 +39,6 @@
     }
     #acme .acme-renew-cert-item .acme-renew-cert-alias { color: #70aee8; font-style: italic; font-weight: normal; }
     #acme .acme-renew-cert-item .expiredDomain { color: #ee1f1f; font-weight: 600; }
-    #acme .acme-renew-cert-row .acme-domain-ca.ui.selection.dropdown {
-        min-width: 13em;
-        width: 15em;
-        white-space: nowrap;
-        position: relative;
-        z-index: 10;
-    }
-    #acme .acme-domain-ca.ui.selection.dropdown.active,
-    #acme .acme-domain-ca.ui.selection.dropdown.visible { z-index: 10000; }
-    #acme .acme-domain-ca.ui.dropdown > .menu { min-width: 100%; max-height: 14rem; overflow-y: auto; z-index: 10001 !important; }
     #acme .acme-renew-policy-list tr.acme-renew-drop-target > td { background: rgba(33,133,208,.10); }
     @media (max-width: 760px) {
         #acme .acme-renew-policy-board { grid-template-columns: minmax(0,1fr); }
@@ -199,7 +189,6 @@
     var expiredDomains = [];
     var certificateAuthorities = [];
     var defaultCertificateAuthority = "";
-    var certificateAuthorityAssignments = {};
     var renewCertificateRecords = {};
     var renewDisabledCertificates = [];
     var renewEnabledCertificates = [];
@@ -287,9 +276,7 @@
             item.append($("<div class='acme-renew-cert-alias'>").text(domain));
         });
         if (renewSelectedCertificates[filename]) { item.addClass("selected"); }
-        var caID = certificateAuthorityAssignments[filename] || defaultCertificateAuthority;
-        var caControl = $("<div class='acme-renew-cert-ca'>").append(authorityDropdown(caID, filename));
-        cell.append($("<div class='acme-renew-cert-row'>").append(item).append(caControl));
+        cell.append($("<div class='acme-renew-cert-row'>").append(item));
         row.append(cell);
         return row;
     }
@@ -301,11 +288,6 @@
         renewEnabledCertificates.forEach(function(filename) { enabledList.append(renderRenewCertificateItem(filename, "enabled")); });
         if (!renewDisabledCertificates.length) { disabledList.append("<tr class='acme-renew-empty'><td><small>No certificates disabled</small></td></tr>"); }
         if (!renewEnabledCertificates.length) { enabledList.append("<tr class='acme-renew-empty'><td><small>No certificates enabled</small></td></tr>"); }
-        $(".acme-domain-ca").each(function() {
-            var dropdown = $(this);
-            var filename = dropdown.attr("data-filename");
-            dropdown.dropdown({onChange:function(value){ certificateAuthorityAssignments[filename] = value; }});
-        });
         updateRenewPolicyControls();
     }
 
@@ -409,31 +391,13 @@
     }
 
     function acmeSaveRenewPolicy() {
-        var assignments={};
-        $(".acme-domain-ca").each(function(){assignments[$(this).attr("data-filename")]=$(this).dropdown("get value");});
         var allEnabled=Object.keys(renewCertificateRecords).length>0 && renewEnabledCertificates.length===Object.keys(renewCertificateRecords).length;
         $.cjax({
             url:"/api/acme/autoRenew/setDomains",method:"POST",
-            data:allEnabled?{opr:"setAuto",certificateAuthorities:JSON.stringify(assignments)}:{opr:"setSelected",domains:JSON.stringify(renewEnabledCertificates),certificateAuthorities:JSON.stringify(assignments)},
+            data:allEnabled?{opr:"setAuto"}:{opr:"setSelected",domains:JSON.stringify(renewEnabledCertificates)},
             success:function(data){if(data.error!==undefined){msgbox(data.error,false,6000);}else{msgbox("Renew policy updated");initAutoRenewPolicy();}},
             error:function(){msgbox("Failed to update renew policy",false,6000);}
         });
-    }
-
-    function authorityDropdown(selectedID, filename) {
-        var dropdown = $('<div class="ui fluid selection dropdown acme-domain-ca">').attr('data-filename', filename);
-        dropdown.append($('<input type="hidden">').val(selectedID));
-        dropdown.append('<i class="dropdown icon"></i>');
-        var selectedAuthority = certificateAuthorities.find(function(authority){ return authority.id === selectedID; });
-        dropdown.append($('<div class="text">').text(selectedAuthority ? selectedAuthority.name + " (" + selectedAuthority.type + ")" : "Select CA"));
-        var menu = $('<div class="menu">');
-        certificateAuthorities.forEach(function(authority){
-            menu.append($('<div class="item">')
-                .attr('data-value', authority.id)
-                .text(authority.name + " (" + authority.type + ")"));
-        });
-        dropdown.append(menu);
-        return dropdown;
     }
 
     function acmeRenewNow(scope){
@@ -554,15 +518,10 @@
         $.get("/api/acme/autoRenew/ca", function(data){
             certificateAuthorities = data.authorities || [];
             defaultCertificateAuthority = data.defaultAuthority || "";
-            certificateAuthorityAssignments = data.assignments || {};
             window.defaultCertificateAuthority = defaultCertificateAuthority;
             var allEmailsConfigured = certificateAuthorities.length > 0 && certificateAuthorities.every(function(authority){ return (authority.email || "").trim() !== ""; });
             updateEmailGate(allEmailsConfigured);
             renderCertificateAuthorities();
-            // Keep the certificate-list CA selectors in sync when a profile is renamed.
-            if (typeof window.initManagedDomainCertificateList === "function") {
-                window.initManagedDomainCertificateList();
-            }
             if (callback){ callback(); }
         });
     }
