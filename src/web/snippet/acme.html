@@ -538,6 +538,7 @@
       var url = $("#managedCAProfileURL").val().trim();
       var kid = $("#managedCAProfileKID").val().trim();
       var hmac = $("#managedCAProfileHMAC").val().trim();
+      var wasEditing = editingCAProfileID !== "";
       if (!name || !email || !url) {
         parent.msgbox("Profile Name, ACME Email and ACME Server URL are required.", false);
         return;
@@ -558,7 +559,7 @@
           if (response.error) { parent.msgbox(response.error, false); return; }
           var profileID = response.id;
           var finish = function() {
-            loadACMEProfiles(profileID, true);
+            loadACMEProfiles(profileID, !wasEditing);
             if (parent.initManagedDomainCertificateList) { parent.initManagedDomainCertificateList(); }
             parent.msgbox("Custom ACME Server profile saved");
           };
