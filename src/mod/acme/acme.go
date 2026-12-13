@@ -12,12 +12,14 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-acme/lego/v5/acme"
@@ -26,6 +28,7 @@ import (
 	"github.com/go-acme/lego/v5/challenge/dns01"
 	"github.com/go-acme/lego/v5/challenge/http01"
 	"github.com/go-acme/lego/v5/lego"
+	legolog "github.com/go-acme/lego/v5/log"
 	"github.com/go-acme/lego/v5/registration"
 	"imuslab.com/zoraxy/mod/database"
 	"imuslab.com/zoraxy/mod/info/logger"
@@ -57,6 +60,24 @@ type EABConfig struct {
 }
 
 // ACMEHandler handles ACME-related operations.
+var legoCertificateOperationMu sync.Mutex
+
+type acmeSlogWriter struct {
+	mu sync.Mutex
+	writeLine func(string)
+}
+
+func (w *acmeSlogWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, line := range strings.Split(strings.TrimSpace(string(p)), "\n") {
+		if line != "" && w.writeLine != nil {
+			w.writeLine(line)
+		}
+	}
+	return len(p), nil
+}
+
 type ACMEHandler struct {
 	Port           string
 	Database       *database.Database
@@ -126,6 +147,15 @@ func (a *ACMEHandler) logWithContext(ctx context.Context, message string, err er
 
 // ObtainCertWithProfileContext allows a request-scoped logger and cancellation.
 func (a *ACMEHandler) ObtainCertWithProfileContext(ctx context.Context, domains []string, certificateName string, email string, caName string, caUrl string, skipTLS bool, useDNS bool, propagationTimeout int, dnsServers string, disableRecursiveNssCheck bool, disableAuthoritativeNssCheck bool, caProfileID string, dnsProfileID string) (bool, error) {
+	// Lego v5 exposes its structured logger as a package default. Serialize
+	// certificate operations so this request can safely capture its live output.
+	legoCertificateOperationMu.Lock()
+	defer legoCertificateOperationMu.Unlock()
+	if callback, ok := ctx.Value(acmeLogCallbackKey{}).(func(string)); ok {
+		previousLogger := legolog.Default()
+		legolog.SetDefault(slog.New(slog.NewTextHandler(&acmeSlogWriter{writeLine: callback}, &slog.HandlerOptions{Level: slog.LevelDebug})))
+		defer legolog.SetDefault(previousLogger)
+	}
 
 	a.logWithContext(ctx, "Obtaining certificate for: "+strings.Join(domains, ", "), nil)
 
