@@ -4,10 +4,24 @@
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
         gap: 0.8em;
-        align-items: start;
+        align-items: stretch;
     }
-    #acme .acme-renew-policy-list { min-width: 0; width: 100%; table-layout: fixed; }
-    #acme .acme-renew-policy-list tbody td { vertical-align: middle; overflow: visible; }
+    #acme .acme-renew-policy-list {
+        min-width: 0;
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        table-layout: fixed;
+    }
+    #acme .acme-renew-policy-list thead th { white-space: nowrap; }
+    #acme .acme-renew-policy-list tbody td { vertical-align: top; overflow: visible; padding: 0.75em; }
+    #acme .acme-renew-policy-list tbody .acme-renew-cert-row {
+        display: flex;
+        align-items: flex-start;
+        gap: 0.55em;
+        flex-wrap: wrap;
+    }
+    #acme .acme-renew-policy-list .acme-renew-empty { color: #888; }
     #acme .acme-renew-policy-controls {
         display: flex;
         flex-direction: column;
@@ -33,10 +47,14 @@
     }
     #acme .acme-renew-cert-item.ui.label:active { cursor: grabbing; }
     #acme .acme-renew-cert-item.selected {
-        outline: 2px solid #2185d0;
-        outline-offset: 2px;
-        box-shadow: 0 0 0 2px rgba(33,133,208,.16);
+        background: #d7f2df !important;
+        border-color: #75c58c !important;
+        color: #185b2b !important;
+        outline: 1px solid #58ad70;
+        outline-offset: 1px;
+        box-shadow: 0 0 0 2px rgba(40, 167, 69, .13);
     }
+    #acme .acme-renew-cert-item.selected .acme-renew-cert-alias { color: #367b50; }
     #acme .acme-renew-cert-item .acme-renew-cert-alias { color: #70aee8; font-style: italic; font-weight: normal; }
     #acme .acme-renew-cert-item .expiredDomain { color: #ee1f1f; font-weight: 600; }
     #acme .acme-renew-policy-list tr.acme-renew-drop-target > td { background: rgba(33,133,208,.10); }
@@ -145,8 +163,8 @@
         <p>Move certificates between the two lists to define the automatic renewal policy. Double-click a certificate or drag it to the other list to move it.</p>
         <div class="acme-renew-policy-board">
             <table id="acmeRenewDisabledTable" class="ui very compact celled table acme-renew-policy-list">
-                <thead><tr><th>Not enabled for auto-renew</th></tr></thead>
-                <tbody id="acmeRenewDisabledList"></tbody>
+                <thead><tr><th><i class="green check circle icon"></i> Not enabled for auto-renew</th></tr></thead>
+                <tbody id="acmeRenewDisabledList"><tr><td><div class="acme-renew-cert-row"></div></td></tr></tbody>
             </table>
             <div class="acme-renew-policy-controls">
                 <button id="acmeRenewMoveSelectedRight" class="ui blue basic button acme-renew-move-selected" style="display:none;" title="Enable auto-renew for selected certificates">&gt;</button>
@@ -155,8 +173,8 @@
                 <button id="acmeRenewMoveAllLeft" class="ui basic button" title="Disable auto-renew for all certificates">&lt;&lt;</button>
             </div>
             <table id="acmeRenewEnabledTable" class="ui very compact celled table acme-renew-policy-list">
-                <thead><tr><th>Enabled for auto-renew</th></tr></thead>
-                <tbody id="acmeRenewEnabledList"></tbody>
+                <thead><tr><th><i class="red times circle icon"></i> Enabled for auto-renew</th></tr></thead>
+                <tbody id="acmeRenewEnabledList"><tr><td><div class="acme-renew-cert-row"></div></td></tr></tbody>
             </table>
         </div>
         <small><i class="ui red info circle icon"></i> Domains in red are expired. Alternative domain names are displayed in blue.</small><br><br>
@@ -262,9 +280,7 @@
     // Advanced Renew Policy
     function renderRenewCertificateItem(filename, side) {
         var record = renewCertificateRecords[filename];
-        if (!record) { return $("<tr>"); }
-        var row = $("<tr>");
-        var cell = $("<td>");
+        if (!record) { return null; }
         var item = $('<div class="ui label acme-renew-cert-item" draggable="true">')
             .attr("data-filename", filename)
             .attr("data-side", side);
@@ -276,18 +292,28 @@
             item.append($("<div class='acme-renew-cert-alias'>").text(domain));
         });
         if (renewSelectedCertificates[filename]) { item.addClass("selected"); }
-        cell.append($("<div class='acme-renew-cert-row'>").append(item));
-        row.append(cell);
-        return row;
+        return item;
     }
 
     function renderRenewPolicyBoards() {
         var disabledList = $("#acmeRenewDisabledList").empty();
         var enabledList = $("#acmeRenewEnabledList").empty();
-        renewDisabledCertificates.forEach(function(filename) { disabledList.append(renderRenewCertificateItem(filename, "disabled")); });
-        renewEnabledCertificates.forEach(function(filename) { enabledList.append(renderRenewCertificateItem(filename, "enabled")); });
-        if (!renewDisabledCertificates.length) { disabledList.append("<tr class='acme-renew-empty'><td><small>No certificates disabled</small></td></tr>"); }
-        if (!renewEnabledCertificates.length) { enabledList.append("<tr class='acme-renew-empty'><td><small>No certificates enabled</small></td></tr>"); }
+        var disabledRow = $("<tr><td><div class='acme-renew-cert-row'></div></td></tr>");
+        var enabledRow = $("<tr><td><div class='acme-renew-cert-row'></div></td></tr>");
+        var disabledItems = disabledRow.find(".acme-renew-cert-row");
+        var enabledItems = enabledRow.find(".acme-renew-cert-row");
+        renewDisabledCertificates.forEach(function(filename) {
+            var item = renderRenewCertificateItem(filename, "disabled");
+            if (item) { disabledItems.append(item); }
+        });
+        renewEnabledCertificates.forEach(function(filename) {
+            var item = renderRenewCertificateItem(filename, "enabled");
+            if (item) { enabledItems.append(item); }
+        });
+        if (!disabledItems.children().length) { disabledItems.append("<small class='acme-renew-empty'>No certificates disabled</small>"); }
+        if (!enabledItems.children().length) { enabledItems.append("<small class='acme-renew-empty'>No certificates enabled</small>"); }
+        disabledList.append(disabledRow);
+        enabledList.append(enabledRow);
         updateRenewPolicyControls();
     }
 
