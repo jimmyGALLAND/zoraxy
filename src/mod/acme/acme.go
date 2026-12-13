@@ -138,6 +138,7 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 
 type acmeLogCallbackKey struct{}
 
+
 func (a *ACMEHandler) logWithContext(ctx context.Context, message string, err error) {
 	a.Logf(message, err)
 	if callback, ok := ctx.Value(acmeLogCallbackKey{}).(func(string)); ok {
