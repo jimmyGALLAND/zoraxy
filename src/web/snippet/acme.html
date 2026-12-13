@@ -250,18 +250,6 @@
         </div>
       </div>
     </div>
-    <div class="ui divider"></div>
-    <h4>Saved DNS Challenge Profiles</h4>
-    <div class="acme-profile-table-wrap">
-      <table class="ui very compact celled table">
-        <thead><tr><th>Profile Name</th><th>DNS Provider</th><th>DNS custom</th><th>Actions</th></tr></thead>
-        <tbody id="dnsProfileTableBody"></tbody>
-      </table>
-    </div>
-    <div class="ui info message">
-      <div class="header">DNS-01 configuration</div>
-      <p>Profiles can be reused by multiple certificates. DNS custom nameservers are used for propagation verification. Consult the <a href="https://go-acme.github.io/lego/dns/" target="_blank">lego DNS provider documentation</a> for provider-specific credential fields.</p>
-    </div>
   </div>
 
   <div class="ui divider"></div>
@@ -276,6 +264,9 @@
     let dnsProfiles = [];
     let editingDNSProfileID = "";
     let dnsCredentialFormDirty = false;
+    let suppressDNSProviderChange = false;
+    let editingDNSProfileProvider = "";
+    let editingDNSProfileHasCredentials = false;
     let suppressDNSProfileManagerChange = false;
     let selectDNSProfileForNewCertificate = false;
 
@@ -303,7 +294,7 @@
         var challengeMenu = $("#dnsChallengeProfileList").empty();
         challengeMenu.append($("<div class='item'>").attr("data-value", "").text("HTTP Challenge"));
         dnsProfiles.forEach(function(profile) {
-          challengeMenu.append($("<div class='item'>").attr("data-value", profile.id).text(profile.name));
+          challengeMenu.append($("<div class='item'>").attr("data-value", profile.id).text(profile.name + " (" + profile.provider + ")"));
         });
         challengeMenu.append($("<div class='item'>").attr("data-value", "__add__").text("Add DNS Challenge Profile"));
         $("#dnsChallengeProfile").dropdown("refresh");
@@ -320,7 +311,7 @@
         var managerMenu = $("#dnsProfileManagerList").empty();
         managerMenu.append($("<div class='item'>").attr("data-value", "").text("Select a DNS Challenge Profile"));
         dnsProfiles.forEach(function(profile) {
-          managerMenu.append($("<div class='item'>").attr("data-value", profile.id).text(profile.name));
+          managerMenu.append($("<div class='item'>").attr("data-value", profile.id).text(profile.name + " (" + profile.provider + ")"));
         });
         managerMenu.append($("<div class='item'>").attr("data-value", "__add__").text("Add DNS Challenge Profile"));
         $("#dnsProfileManagerSelect").dropdown("refresh");
@@ -335,29 +326,14 @@
           $("#dnsProfileManagerSelect").dropdown("set selected", "");
           suppressDNSProfileManagerChange = false;
         }
-        renderDNSChallengeProfiles();
       });
-    }
-
-    function renderDNSChallengeProfiles() {
-      var body = $("#dnsProfileTableBody").empty();
-      dnsProfiles.forEach(function(profile) {
-        var row = $("<tr>");
-        row.append($("<td>").text(profile.name));
-        row.append($("<td>").text(profile.provider));
-        row.append($("<td>").text(profile.dnsCustom || "Default"));
-        var actions = $("<td>");
-        actions.append($("<button type='button' class='ui mini basic icon button'>").attr("title", "Edit DNS profile").append("<i class='edit icon'></i>").on("click", function(){ editDNSChallengeProfile(profile.id); }));
-        actions.append($("<button type='button' class='ui mini red basic icon button'>").attr("title", "Delete DNS profile").append("<i class='trash icon'></i>").on("click", function(){ deleteDNSChallengeProfile(profile.id); }));
-        row.append(actions);
-        body.append(row);
-      });
-      if (!dnsProfiles.length) { body.append("<tr><td colspan='4'>No DNS Challenge Profile configured</td></tr>"); }
     }
 
     function openDNSChallengeProfileEditor(forCertificate = false) {
       selectDNSProfileForNewCertificate = forCertificate === true;
       editingDNSProfileID = "";
+      editingDNSProfileProvider = "";
+      editingDNSProfileHasCredentials = false;
       $("#dnsProfileName, #dnsInput").val("");
       $("#dnsProfileEditor").show();
       $("#dnsProvider").dropdown("clear");
@@ -373,6 +349,8 @@
 
     function resetDNSChallengeProfileEditor() {
       editingDNSProfileID = "";
+      editingDNSProfileProvider = "";
+      editingDNSProfileHasCredentials = false;
       $("#dnsProfileName, #dnsInput").val("");
       $("#dnsProfileEditor").hide();
       $("#dnsProfileManagerSelect").dropdown("set selected", "");
@@ -396,7 +374,12 @@
       $("#dnsProfileEditor").show();
       $("#dnsProfileName").val(profile.name);
       $("#dnsInput").val(profile.dnsCustom || "");
+      editingDNSProfileProvider = profile.provider;
+      editingDNSProfileHasCredentials = profile.hasCredentials === true;
+      suppressDNSProviderChange = true;
       $("#dnsProvider").dropdown("set selected", profile.provider);
+      suppressDNSProviderChange = false;
+      renderDNSProviderCredentials(profile.provider, editingDNSProfileHasCredentials);
       var manager = document.getElementById("dnsProfileManager");
       if (manager) { manager.scrollIntoView({ behavior: "smooth", block: "start" }); }
       parent.msgbox("Credentials are not displayed. Leave the generated fields empty to keep the saved credentials, or enter new values to replace them.", true, 7000);
@@ -736,81 +719,69 @@
       }
     });
 
-    //On DNS provider dropdown change
-    $("input[name=dnsProvider]").on('change', function() {
-      let newProviderName = $("#dnsProvider").dropdown("get value");
-      if (!newProviderName) {
+    function renderDNSProviderCredentials(providerName, hasStoredCredentials) {
+      if (!providerName) {
         $("#dnsCredentialsField").hide();
         $("#dnsProviderAPIFields").empty();
         dnsCredentialFormDirty = false;
         return;
       }
+
       $("#dnsCredentialsField").show();
-      $.get("/api/acme/dns/providers?name=" + encodeURIComponent(newProviderName), function(data){
-        console.log("Loaded required config", data);
-        $("#dnsProviderAPIFields").html("");
-        //Generate a form for this config
+      $.get("/api/acme/dns/providers?name=" + encodeURIComponent(providerName), function(data){
+        $("#dnsProviderAPIFields").empty();
         let booleanFieldsHTML = "";
         let optionalFieldsHTML = "";
         for (const [key, datatype] of Object.entries(data)) {
+          const storedPlaceholder = hasStoredCredentials ? "Stored value (leave empty to keep)" : "";
           if (datatype == "int"){
             let defaultValue = 10;
-            if (key == "HTTPTimeout"){
-              defaultValue = 300;
-            }
+            if (key == "HTTPTimeout"){ defaultValue = 300; }
             $("#dnsProviderAPIFields").append(`<div class="ui fluid labeled dnsConfigField input typeint" key="${key}" style="margin-top: 0.2em;">
-              <div class="ui basic blue label" style="font-weight: 300;">
-                ${key}
-              </div>
-              <input type="number" value="${defaultValue}">
+              <div class="ui basic blue label" style="font-weight: 300;">${key}</div>
+              <input type="number" ${hasStoredCredentials ? 'placeholder="' + storedPlaceholder + '"' : 'value="' + defaultValue + '"'}>
             </div>`);
-          }else if (datatype == "bool"){
-             booleanFieldsHTML += (`<div class="ui checkbox dnsConfigField" key="${key}" style="margin-top: 1em !important; padding-left: 0.4em;">
+          } else if (datatype == "bool"){
+            booleanFieldsHTML += (`<div class="ui checkbox dnsConfigField" key="${key}" style="margin-top: 1em !important; padding-left: 0.4em;">
               <input type="checkbox">
-              <label>${key}</label>
+              <label>${key}${hasStoredCredentials ? ' <small>(stored value)</small>' : ''}</label>
             </div>`);
-          }else if (datatype == "time.Duration"){
+          } else if (datatype == "time.Duration"){
             let defaultIntValue = 120;
             let defaultMinValue = 30;
-            if (key == "PollingInterval"){
-              defaultIntValue = 2;
-              defaultMinValue = 1;
-            }else if (key == "PropagationTimeout"){
-              defaultIntValue = 600;
-              defaultMinValue = 30;
-            }
+            if (key == "PollingInterval"){ defaultIntValue = 2; defaultMinValue = 1; }
+            else if (key == "PropagationTimeout"){ defaultIntValue = 600; defaultMinValue = 30; }
             optionalFieldsHTML += (`<div class="ui fluid labeled dnsConfigField small input" key="${key}" style="margin-top: 0.2em;">
-              <div class="ui basic blue label" style="font-weight: 300;">
-                ${key}
-              </div>
-              <input type="number" min="${defaultMinValue}" value="${defaultIntValue}">
-              <div class="ui basic label" style="font-weight: 300;">
-                secs
-              </div>
+              <div class="ui basic blue label" style="font-weight: 300;">${key}</div>
+              <input type="number" min="${defaultMinValue}" ${hasStoredCredentials ? 'placeholder="' + storedPlaceholder + '"' : 'value="' + defaultIntValue + '"'}>
+              <div class="ui basic label" style="font-weight: 300;">secs</div>
             </div>`);
-          
-          }else{
-            //Default to string
+          } else {
             $("#dnsProviderAPIFields").append(`<div class="ui fluid labeled input dnsConfigField" key="${key}" style="margin-top: 0.2em;">
-              <div class="ui basic label" style="font-weight: 300;">
-                ${key}
-              </div>
-              <input type="text">
+              <div class="ui basic label" style="font-weight: 300;">${key}</div>
+              <input type="text" placeholder="${storedPlaceholder}">
             </div>`);
           }
         }
 
-        //Append the boolean fields at the bottom, if exists
         $("#dnsProviderAPIFields").append(booleanFieldsHTML);
-        if (booleanFieldsHTML != ""){
-          $(".dnsConfigField.checkbox").checkbox();
-        }
-
-        //Append the optional fields at the bottom, if exists
+        if (booleanFieldsHTML != "") { $("#dnsProviderAPIFields .dnsConfigField.checkbox").checkbox(); }
         $("#dnsProviderAPIFields").append(optionalFieldsHTML);
         dnsCredentialFormDirty = false;
-        $("#dnsProviderAPIFields").off("input.dnsprofile change.dnsprofile").on("input.dnsprofile change.dnsprofile", "input", function(){ dnsCredentialFormDirty = true; });
+        $("#dnsProviderAPIFields").off("input.dnsprofile change.dnsprofile")
+          .on("input.dnsprofile change.dnsprofile", "input", function(){ dnsCredentialFormDirty = true; });
+      }).fail(function(){
+        parent.msgbox("Failed to load DNS provider credential fields.", false, 6000);
       });
+    }
+
+    // Rebuild credential inputs whenever the DNS provider changes.
+    $("input[name=dnsProvider]").on('change', function() {
+      if (suppressDNSProviderChange) { return; }
+      let providerName = $("#dnsProvider").dropdown("get value");
+      let keepStoredCredentials = editingDNSProfileID !== "" &&
+        providerName === editingDNSProfileProvider && editingDNSProfileHasCredentials;
+      renderDNSProviderCredentials(providerName, keepStoredCredentials);
     });
 
     // Get filename form domains and input
@@ -1134,7 +1105,9 @@
     let dnsProviderNameMap = {};
     function initDNSProviderList(){
       loadACMEProfiles();
-      loadDNSChallengeProfiles();
+      var requestedProfileID = parent.pendingDNSProfileEditID || "";
+      parent.pendingDNSProfileEditID = "";
+      loadDNSChallengeProfiles(requestedProfileID);
       $.get("dnsnames.json", function(namemap){
         dnsProviderNameMap = namemap;
         //Load a list of supported DNS provider from backend
