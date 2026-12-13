@@ -396,3 +396,19 @@ func TestLegacyDNSChallengeSettingsMigrateToReusableProfile(t *testing.T) {
 	}
 	if credentials != `{"DNS_API_TOKEN":"secret"}` { t.Fatal("legacy DNS credentials were not copied to the profile") }
 }
+
+func TestIsSensitiveDNSCredentialKey(t *testing.T) {
+	sensitiveKeys := []string{"key", "apiKey", "API_KEY", "password", "clientPassword", "token", "access_token", "clientSecret", "secretAccessKey"}
+	for _, key := range sensitiveKeys {
+		if !isSensitiveDNSCredentialKey(key) {
+			t.Errorf("expected %q to be treated as sensitive", key)
+		}
+	}
+
+	publicKeys := []string{"email", "account", "region", "zone", "HTTPTimeout", "PropagationTimeout"}
+	for _, key := range publicKeys {
+		if isSensitiveDNSCredentialKey(key) {
+			t.Errorf("expected %q to remain visible", key)
+		}
+	}
+}
