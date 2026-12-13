@@ -88,6 +88,16 @@ func (m *Manager) SetCertAsDefault(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// An empty certificate name explicitly clears the custom fallback and
+	// restores Zoraxy's built-in default certificate.
+	if certname == "" {
+		m.FallbackCert = ""
+		m.saveFallbackConfig()
+		m.UpdateLoadedCertList()
+		utils.SendOK(w)
+		return
+	}
+
 	certname = filepath.Base(certname) // prevent path escape
 
 	pubKey := filepath.Join(m.CertStore, certname+".pem")
