@@ -307,6 +307,7 @@
     function loadACMEProfiles(selectedID, selectForCertificate) {
       $.get("/api/acme/autoRenew/ca", function(data) {
         caProfiles = data.authorities || [];
+        window.defaultCertificateAuthority = data.defaultAuthority || "";
         var certificateMenu = $("#caProfileList").empty();
         caProfiles.forEach(function(profile) {
           certificateMenu.append($("<div class='item'>").attr("data-value", profile.id).text(profile.name + " (" + profile.type + ")"));
