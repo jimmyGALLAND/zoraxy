@@ -1018,7 +1018,7 @@
       overlay.id = "acmeLiveLogOverlay";
       overlay.setAttribute("role", "dialog");
       overlay.setAttribute("aria-modal", "true");
-      overlay.setAttribute("aria-labelledby", "acmeLiveLogTitle");
+      overlay.setAttribute("aria-labelledby", "acmeLiveLogHeader");
       overlay.innerHTML = '<div id="acmeLiveLogDialog"><div id="acmeLiveLogHeader">Getting certificate</div><div id="acmeLiveLogBody"><p id="acmeLiveLogStatus">Starting Lego ACME procedure…</p><pre id="acmeLiveLogOutput" role="log" aria-live="polite"></pre></div><div id="acmeLiveLogFooter"><button type="button" id="acmeLiveLogAction">Cancel</button></div></div>';
       doc.body.appendChild(overlay);
       acmeLogDialog = overlay;
