@@ -223,16 +223,13 @@
     <h3><i class="sitemap icon"></i> DNS Challenge Profiles</h3>
     <p>Create reusable DNS-01 challenge configurations. Select a saved profile to edit it, or choose the add option to create a new profile.</p>
     <div class="ui form">
-      <div class="field" id="dnsChallenge">
+      <div class="field">
         <label>Challenge Type</label>
-        <div class="ui fluid search selection dropdown" id="dnsChallengeProfile">
-          <input type="hidden" name="dnsChallengeProfile" value="">
+        <div class="ui fluid search selection dropdown" id="dnsProfileManagerSelect">
+          <input type="hidden" name="dnsProfileManagerSelect">
           <i class="dropdown icon"></i>
           <div class="default text">HTTP Challenge</div>
-          <div class="menu" id="dnsChallengeProfileList">
-            <div class="item" data-value="">HTTP Challenge</div>
-            <div class="item" data-value="__add__">Add DNS Challenge Profile</div>
-          </div>
+          <div class="menu" id="dnsProfileManagerList"></div>
         </div>
       </div>
       <div class="field dnsChallengeOptions" style="display:none;">
@@ -245,15 +242,6 @@
         <div class="ui checkbox">
           <input type="checkbox" id="disableAuthoritativeNssCheckbox">
           <label>Disable Authoritative NSs Propagation Check</label>
-        </div>
-      </div>
-      <div class="field">
-        <label>DNS Challenge Profile</label>
-        <div class="ui fluid search selection dropdown" id="dnsProfileManagerSelect">
-          <input type="hidden" name="dnsProfileManagerSelect">
-          <i class="dropdown icon"></i>
-          <div class="default text">Select a DNS Challenge Profile</div>
-          <div class="menu" id="dnsProfileManagerList"></div>
         </div>
       </div>
       <div id="dnsProfileEditor" style="display:none;">
