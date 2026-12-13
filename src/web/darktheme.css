@@ -666,6 +666,12 @@ body.darkTheme .ui.dropdown .menu{
 body.darkTheme .ui.dropdown .menu .item{
     color: var(--text_color) !important;
 }
+
+body.darkTheme .ui.dropdown .menu .message,
+body.darkTheme .ui.search.dropdown .menu .message {
+    background-color: var(--theme_bg_primary) !important;
+    color: var(--text_color_secondary) !important;
+}
 /* 
     Virtual Directorie Table
 */

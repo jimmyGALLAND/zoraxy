@@ -34,7 +34,8 @@
         .acme-profile-table-wrap table {
           min-width: 520px;
         }
-        #dnsProfileEditor {
+        #dnsProfileEditor,
+        #caProfileEditor {
           margin-top: 1rem;
           padding: 1rem;
           border: 1px solid var(--divider_color, #ddd);
@@ -157,53 +158,65 @@
         <div class="menu" id="caProfileList"></div>
       </div>
     </div>
-    <div class="field" id="caInput" style="display:none;">
-      <label>Profile Name</label>
-      <input id="caProfileName" type="text" placeholder="e.g. Internal ACME">
-      <label>ACME Server URL</label>
-      <input id="caURL" type="text" placeholder="https://example.com/acme/dictionary">
-    </div>
-    <div class="field" id="kidInput" style="display:none;">
-      <label>EAB Credentials (KID) for current provider</label>
-      <input id="eab_kid" type="text" placeholder="Leave this field blank to keep the current configuration">
-    </div>
-    <div class="field" id="hmacInput" style="display:none;">
-      <label>EAB HMAC Key for current provider</label>
-      <input id="eab_hmac" type="text" placeholder="Leave this field blank to keep the current configuration">
-    </div>
-    <div class="field" id="skipTLS" style="display:none;">
-      <div class="ui checkbox">
-        <input type="checkbox" id="skipTLSCheckbox">
-        <label>Ignore TLS/SSL Verification Error<br><small>E.g. self-signed, expired certificate (Not Recommended)</small></label>
+  </div>
+
+  <div class="ui segment acme-profile-section" id="caProfileManager">
+    <h3><i class="certificate icon"></i> Certificate Authorities</h3>
+    <p>Create or edit custom ACME server profiles. Built-in authorities are managed by Zoraxy and cannot be edited here.</p>
+    <div class="ui form">
+      <div class="field">
+        <label>Custom ACME Server</label>
+        <div class="ui fluid search selection dropdown" id="caProfileManagerSelect">
+          <input type="hidden" name="caProfileManagerSelect">
+          <i class="dropdown icon"></i>
+          <div class="default text">Select a custom ACME Server</div>
+          <div class="menu" id="caProfileManagerList"></div>
+        </div>
       </div>
-    </div>
-    <button type="button" class="ui basic button" id="saveCustomCAProfile" onclick="saveCustomCAProfile();" style="display:none;"><i class="green save icon"></i> Save Custom ACME Server</button>
-    <div class="field" id="dnsChallenge">
-      <label>Challenge Type</label>
-      <div class="ui selection dropdown" id="dnsChallengeProfile">
-        <input type="hidden" name="dnsChallengeProfile" value="">
-        <i class="dropdown icon"></i>
-        <div class="default text">HTTP Challenge</div>
-        <div class="menu" id="dnsChallengeProfileList">
-          <div class="item" data-value="">HTTP Challenge</div>
-          <div class="item" data-value="__add__">Add DNS Challenge Profile</div>
+      <div id="caProfileEditor" style="display:none;">
+        <div class="two fields">
+          <div class="field">
+            <label>Profile Name</label>
+            <input id="managedCAProfileName" type="text" placeholder="e.g. Internal ACME">
+          </div>
+          <div class="field">
+            <label>ACME Email</label>
+            <input id="managedCAProfileEmail" type="email" placeholder="admin@example.com">
+          </div>
+        </div>
+        <div class="field">
+          <label>ACME Server URL</label>
+          <input id="managedCAProfileURL" type="text" placeholder="https://example.com/acme/directory">
+        </div>
+        <div class="two fields">
+          <div class="field">
+            <label>EAB Credentials (KID)</label>
+            <input id="managedCAProfileKID" type="password" placeholder="Leave empty to keep the saved KID">
+          </div>
+          <div class="field">
+            <label>EAB HMAC Key</label>
+            <input id="managedCAProfileHMAC" type="password" placeholder="Leave empty to keep the saved HMAC key">
+          </div>
+        </div>
+        <div class="field">
+          <div class="ui checkbox" id="managedCAProfileSkipTLSCheckbox">
+            <input type="checkbox" id="managedCAProfileSkipTLS">
+            <label>Ignore TLS/SSL Verification Error<br><small>E.g. self-signed, expired certificate (Not Recommended)</small></label>
+          </div>
+        </div>
+        <div class="field">
+          <div class="ui checkbox" id="managedCAProfileDefaultCheckbox">
+            <input type="checkbox" id="managedCAProfileDefault">
+            <label>Use as default for new certificates</label>
+          </div>
+        </div>
+        <div class="field">
+          <button type="button" class="ui primary button" onclick="saveCustomCAProfile();"><i class="save icon"></i> Save Custom ACME Server</button>
+          <button type="button" class="ui red basic button" id="deleteCustomCAProfile" onclick="deleteCustomCAProfile();" style="display:none;"><i class="trash icon"></i> Delete</button>
+          <button type="button" class="ui basic button" onclick="resetCustomCAProfileEditor();">Cancel</button>
         </div>
       </div>
     </div>
-    <div class="field dnsChallengeOptions" style="display:none;">
-      <div class="ui checkbox">
-        <input type="checkbox" id="disableRecursiveNssCheckbox">
-        <label>Disable Recursive NSs Propagation Check</label>
-      </div>
-    </div>
-    <div class="field dnsChallengeOptions" style="display:none;">
-      <div class="ui checkbox">
-        <input type="checkbox" id="disableAuthoritativeNssCheckbox">
-        <label>Disable Authoritative NSs Propagation Check</label>
-      </div>
-    </div>
-
-    <button id="obtainButton" class="ui basic button" type="submit"><i class="yellow refresh icon"></i> Get Certificate</button>
   </div>
 
   <div class="ui segment acme-profile-section" id="dnsProfileManager">
@@ -211,12 +224,27 @@
     <p>Create reusable DNS-01 challenge configurations. Select a saved profile to edit it, or choose the add option to create a new profile.</p>
     <div class="ui form">
       <div class="field">
-        <label>DNS Challenge Profile</label>
+        <label>Challenge Type</label>
         <div class="ui fluid search selection dropdown" id="dnsProfileManagerSelect">
           <input type="hidden" name="dnsProfileManagerSelect">
           <i class="dropdown icon"></i>
-          <div class="default text">Select a DNS Challenge Profile</div>
+          <div class="default text">HTTP Challenge</div>
           <div class="menu" id="dnsProfileManagerList"></div>
+        </div>
+      </div>
+      <div class="field">
+        <button type="button" class="ui basic mini button" id="editDNSProfileSelected" onclick="editSelectedDNSChallengeProfile();" style="display:none;"><i class="edit icon"></i> Edit selected DNS Challenge Profile</button>
+      </div>
+      <div class="field dnsChallengeOptions" style="display:none;">
+        <div class="ui checkbox">
+          <input type="checkbox" id="disableRecursiveNssCheckbox">
+          <label>Disable Recursive NSs Propagation Check</label>
+        </div>
+      </div>
+      <div class="field dnsChallengeOptions" style="display:none;">
+        <div class="ui checkbox">
+          <input type="checkbox" id="disableAuthoritativeNssCheckbox">
+          <label>Disable Authoritative NSs Propagation Check</label>
         </div>
       </div>
       <div id="dnsProfileEditor" style="display:none;">
@@ -238,7 +266,7 @@
         <div class="field" id="dnsCredentialsField" style="display:none;">
           <label>DNS Credentials</label>
           <div id="dnsProviderAPIFields"></div>
-          <small>Credentials are never displayed after saving. Leave the fields empty when editing to keep the current credentials.</small>
+          <small>Secret values are never displayed. Other saved settings remain visible. Leave secret fields empty to keep their saved values.</small>
         </div>
         <div class="field">
           <label>DNS custom (optional nameservers)</label>
@@ -252,6 +280,9 @@
     </div>
   </div>
 
+  <div class="field" style="margin-top:1.5rem;">
+    <button id="obtainButton" class="ui basic button" type="button"><i class="yellow refresh icon"></i> Get Certificate</button>
+  </div>
   <div class="ui divider"></div>
   <small>First time setting up HTTPS?<br>Try out our <a href="../tools/https.html" target="_blank">wizard</a></small>
   <button class="ui basic button"  style="float: right;" onclick="parent.hideSideWrapper();"><i class="remove icon"></i> Cancel</button>
@@ -263,68 +294,80 @@
     let caProfiles = [];
     let dnsProfiles = [];
     let editingDNSProfileID = "";
+    let editingCAProfileID = "";
     let dnsCredentialFormDirty = false;
     let suppressDNSProviderChange = false;
     let editingDNSProfileProvider = "";
     let editingDNSProfileHasCredentials = false;
+    let editingDNSProfilePublicCredentials = {};
     let suppressDNSProfileManagerChange = false;
     let selectDNSProfileForNewCertificate = false;
+    let suppressCAProfileManagerChange = false;
 
-    function loadACMEProfiles(selectedID) {
+    function loadACMEProfiles(selectedID, selectForCertificate) {
       $.get("/api/acme/autoRenew/ca", function(data) {
         caProfiles = data.authorities || [];
-        var menu = $("#caProfileList").empty();
+        window.defaultCertificateAuthority = data.defaultAuthority || "";
+        var certificateMenu = $("#caProfileList").empty();
         caProfiles.forEach(function(profile) {
-          menu.append($("<div class='item'>").attr("data-value", profile.id).text(profile.name + " (" + profile.type + ")"));
+          certificateMenu.append($("<div class='item'>").attr("data-value", profile.id).text(profile.name + " (" + profile.type + ")"));
         });
-        menu.append($("<div class='item'>").attr("data-value", "__add_custom__").text("Add Custom ACME Server"));
         $("#ca").dropdown("refresh");
-        if (selectedID && caProfiles.some(function(p){ return p.id === selectedID; })) {
+        var currentCAID = $("#ca").dropdown("get value");
+        if (selectForCertificate && selectedID && caProfiles.some(function(p){ return p.id === selectedID; })) {
           $("#ca").dropdown("set selected", selectedID);
+        } else if (currentCAID && caProfiles.some(function(p){ return p.id === currentCAID; })) {
+          $("#ca").dropdown("set selected", currentCAID);
         } else if (data.defaultAuthority) {
           $("#ca").dropdown("set selected", data.defaultAuthority);
+        }
+
+        var managerMenu = $("#caProfileManagerList").empty();
+        managerMenu.append($("<div class='item'>").attr("data-value", "").text("Select a custom ACME Server"));
+        caProfiles.filter(function(profile){ return profile.type === "custom"; }).forEach(function(profile) {
+          managerMenu.append($("<div class='item'>").attr("data-value", profile.id).text(profile.name));
+        });
+        managerMenu.append($("<div class='item'>").attr("data-value", "__add_custom__").text("Add Custom ACME Server"));
+        $("#caProfileManagerSelect").dropdown("refresh");
+
+        if (selectedID && caProfiles.some(function(p){ return p.id === selectedID && p.type === "custom"; })) {
+          suppressCAProfileManagerChange = true;
+          $("#caProfileManagerSelect").dropdown("set selected", selectedID);
+          suppressCAProfileManagerChange = false;
+          editCustomCAProfile(selectedID);
+        } else if (!selectedID) {
+          suppressCAProfileManagerChange = true;
+          $("#caProfileManagerSelect").dropdown("set selected", "");
+          suppressCAProfileManagerChange = false;
         }
       });
     }
 
-    function loadDNSChallengeProfiles(selectedID, selectForCertificate = false) {
+    function loadDNSChallengeProfiles(selectedID) {
       $.get("/api/acme/autoRenew/dnsProfiles", function(data) {
         dnsProfiles = data.profiles || [];
-
-        var challengeMenu = $("#dnsChallengeProfileList").empty();
-        challengeMenu.append($("<div class='item'>").attr("data-value", "").text("HTTP Challenge"));
-        dnsProfiles.forEach(function(profile) {
-          challengeMenu.append($("<div class='item'>").attr("data-value", profile.id).text(profile.name + " (" + profile.provider + ")"));
-        });
-        challengeMenu.append($("<div class='item'>").attr("data-value", "__add__").text("Add DNS Challenge Profile"));
-        $("#dnsChallengeProfile").dropdown("refresh");
-        var selectedChallengeID = $("#dnsChallengeProfile").dropdown("get value");
-        if (selectForCertificate && selectedID && dnsProfiles.some(function(p){ return p.id === selectedID; })) {
-          $("#dnsChallengeProfile").dropdown("set selected", selectedID);
-        } else if (selectedChallengeID && dnsProfiles.some(function(p){ return p.id === selectedChallengeID; })) {
-          // Re-select the stable ID so a renamed profile gets its refreshed label.
-          $("#dnsChallengeProfile").dropdown("set selected", selectedChallengeID);
-        } else if (selectedChallengeID) {
-          $("#dnsChallengeProfile").dropdown("set selected", "");
-        }
-
         var managerMenu = $("#dnsProfileManagerList").empty();
-        managerMenu.append($("<div class='item'>").attr("data-value", "").text("Select a DNS Challenge Profile"));
+        managerMenu.append($("<div class='item'>").attr("data-value", "").text("HTTP Challenge"));
         dnsProfiles.forEach(function(profile) {
           managerMenu.append($("<div class='item'>").attr("data-value", profile.id).text(profile.name + " (" + profile.provider + ")"));
         });
         managerMenu.append($("<div class='item'>").attr("data-value", "__add__").text("Add DNS Challenge Profile"));
         $("#dnsProfileManagerSelect").dropdown("refresh");
 
-        if (selectedID && dnsProfiles.some(function(p){ return p.id === selectedID; })) {
-          suppressDNSProfileManagerChange = true;
-          $("#dnsProfileManagerSelect").dropdown("set selected", selectedID);
-          suppressDNSProfileManagerChange = false;
-          editDNSChallengeProfile(selectedID);
-        } else {
-          suppressDNSProfileManagerChange = true;
-          $("#dnsProfileManagerSelect").dropdown("set selected", "");
-          suppressDNSProfileManagerChange = false;
+        var currentID = $("#dnsProfileManagerSelect").dropdown("get value");
+        var selectedProfileID = selectedID && dnsProfiles.some(function(p){ return p.id === selectedID; })
+          ? selectedID
+          : (currentID && dnsProfiles.some(function(p){ return p.id === currentID; }) ? currentID : "");
+        suppressDNSProfileManagerChange = true;
+        $("#dnsProfileManagerSelect").dropdown("set selected", selectedProfileID);
+        suppressDNSProfileManagerChange = false;
+        $(".dnsChallengeOptions").toggle(selectedProfileID !== "");
+        if (selectedProfileID) {
+          $("#editDNSProfileSelected").hide();
+          editDNSChallengeProfile(selectedProfileID);
+        } else if (!selectedID) {
+          $("#editDNSProfileSelected").hide();
+          $("#dnsProfileEditor").hide();
         }
       });
     }
@@ -334,7 +377,9 @@
       editingDNSProfileID = "";
       editingDNSProfileProvider = "";
       editingDNSProfileHasCredentials = false;
+      editingDNSProfilePublicCredentials = {};
       $("#dnsProfileName, #dnsInput").val("");
+      $("#editDNSProfileSelected").hide();
       $("#dnsProfileEditor").show();
       $("#dnsProvider").dropdown("clear");
       $("#dnsCredentialsField").hide();
@@ -351,22 +396,34 @@
       editingDNSProfileID = "";
       editingDNSProfileProvider = "";
       editingDNSProfileHasCredentials = false;
+      editingDNSProfilePublicCredentials = {};
       $("#dnsProfileName, #dnsInput").val("");
       $("#dnsProfileEditor").hide();
-      $("#dnsProfileManagerSelect").dropdown("set selected", "");
+      if ($("#dnsProfileManagerSelect").dropdown("get value") === "__add__") {
+        suppressDNSProfileManagerChange = true;
+        $("#dnsProfileManagerSelect").dropdown("set selected", "");
+        suppressDNSProfileManagerChange = false;
+        $(".dnsChallengeOptions").hide();
+      }
       $("#dnsProvider").dropdown("clear");
       $("#dnsCredentialsField").hide();
       $("#dnsProviderAPIFields").empty();
-      $("#dnsChallengeProfile").dropdown("set selected", "");
-      $(".dnsChallengeOptions").hide();
       selectDNSProfileForNewCertificate = false;
       dnsCredentialFormDirty = false;
+      var selectedProfileID = $("#dnsProfileManagerSelect").dropdown("get value");
+      $("#editDNSProfileSelected").toggle(!!selectedProfileID && selectedProfileID !== "__add__");
+    }
+
+    function editSelectedDNSChallengeProfile() {
+      var selectedProfileID = $("#dnsProfileManagerSelect").dropdown("get value");
+      if (selectedProfileID && selectedProfileID !== "__add__") { editDNSChallengeProfile(selectedProfileID); }
     }
 
     function editDNSChallengeProfile(id) {
       var profile = dnsProfiles.find(function(item){ return item.id === id; });
       if (!profile) { return; }
       selectDNSProfileForNewCertificate = false;
+      $("#editDNSProfileSelected").hide();
       editingDNSProfileID = profile.id;
       suppressDNSProfileManagerChange = true;
       $("#dnsProfileManagerSelect").dropdown("set selected", profile.id);
@@ -376,13 +433,14 @@
       $("#dnsInput").val(profile.dnsCustom || "");
       editingDNSProfileProvider = profile.provider;
       editingDNSProfileHasCredentials = profile.hasCredentials === true;
+      editingDNSProfilePublicCredentials = profile.publicCredentials || {};
       suppressDNSProviderChange = true;
       $("#dnsProvider").dropdown("set selected", profile.provider);
       suppressDNSProviderChange = false;
-      renderDNSProviderCredentials(profile.provider, editingDNSProfileHasCredentials);
+      renderDNSProviderCredentials(profile.provider, editingDNSProfileHasCredentials, profile.publicCredentials || {});
       var manager = document.getElementById("dnsProfileManager");
       if (manager) { manager.scrollIntoView({ behavior: "smooth", block: "start" }); }
-      parent.msgbox("Credentials are not displayed. Leave the generated fields empty to keep the saved credentials, or enter new values to replace them.", true, 7000);
+      parent.msgbox("Secret values are never displayed. Other saved settings remain visible. Leave secret fields empty to keep their saved values, or enter new values to replace them.", true, 7000);
     }
 
     function saveDNSChallengeProfile() {
@@ -421,6 +479,7 @@
           if (response.error) { parent.msgbox(response.error, false, 7000); return; }
           editingDNSProfileID = "";
           $("#dnsProfileEditor").hide();
+          $("#editDNSProfileSelected").hide();
           suppressDNSProfileManagerChange = true;
           $("#dnsProfileManagerSelect").dropdown("set selected", "");
           suppressDNSProfileManagerChange = false;
@@ -430,36 +489,113 @@
       });
     }
 
+    function openCustomCAProfileEditor() {
+      editingCAProfileID = "";
+      $("#managedCAProfileName, #managedCAProfileEmail, #managedCAProfileURL, #managedCAProfileKID, #managedCAProfileHMAC").val("");
+      $("#managedCAProfileSkipTLSCheckbox").checkbox("set unchecked");
+      $("#managedCAProfileDefaultCheckbox").checkbox("set unchecked");
+      $("#caProfileEditor").show();
+      $("#deleteCustomCAProfile").hide();
+      suppressCAProfileManagerChange = true;
+      $("#caProfileManagerSelect").dropdown("set selected", "__add_custom__");
+      suppressCAProfileManagerChange = false;
+      var manager = document.getElementById("caProfileManager");
+      if (manager) { manager.scrollIntoView({ behavior: "smooth", block: "start" }); }
+    }
+
+    function resetCustomCAProfileEditor() {
+      editingCAProfileID = "";
+      $("#managedCAProfileName, #managedCAProfileEmail, #managedCAProfileURL, #managedCAProfileKID, #managedCAProfileHMAC").val("");
+      $("#managedCAProfileSkipTLSCheckbox").checkbox("set unchecked");
+      $("#managedCAProfileDefaultCheckbox").checkbox("set unchecked");
+      $("#caProfileEditor").hide();
+      $("#deleteCustomCAProfile").hide();
+      suppressCAProfileManagerChange = true;
+      $("#caProfileManagerSelect").dropdown("set selected", "");
+      suppressCAProfileManagerChange = false;
+    }
+
+    function editCustomCAProfile(id) {
+      var profile = caProfiles.find(function(item){ return item.id === id && item.type === "custom"; });
+      if (!profile) { resetCustomCAProfileEditor(); return; }
+      editingCAProfileID = profile.id;
+      $("#managedCAProfileName").val(profile.name || "");
+      $("#managedCAProfileEmail").val(profile.email || "");
+      $("#managedCAProfileURL").val(profile.url || "");
+      $("#managedCAProfileKID, #managedCAProfileHMAC").val("");
+      $("#managedCAProfileSkipTLSCheckbox").checkbox(profile.skipTLS === true ? "set checked" : "set unchecked");
+      $("#managedCAProfileDefaultCheckbox").checkbox(profile.id === window.defaultCertificateAuthority ? "set checked" : "set unchecked");
+      $("#caProfileEditor").show();
+      $("#deleteCustomCAProfile").show();
+      parent.msgbox("EAB credentials are never displayed. Leave both fields empty to keep the saved credentials, or enter both to replace them.", true, 7000);
+      var manager = document.getElementById("caProfileManager");
+      if (manager) { manager.scrollIntoView({ behavior: "smooth", block: "start" }); }
+    }
+
     function saveCustomCAProfile() {
-      var name = $("#caProfileName").val().trim();
-      var email = $("#caRegisterEmail").val().trim();
-      var url = $("#caURL").val().trim();
+      var name = $("#managedCAProfileName").val().trim();
+      var email = $("#managedCAProfileEmail").val().trim();
+      var url = $("#managedCAProfileURL").val().trim();
+      var kid = $("#managedCAProfileKID").val().trim();
+      var hmac = $("#managedCAProfileHMAC").val().trim();
+      var wasEditing = editingCAProfileID !== "";
       if (!name || !email || !url) {
         parent.msgbox("Profile Name, ACME Email and ACME Server URL are required.", false);
+        return;
+      }
+      if ((kid && !hmac) || (!kid && hmac)) {
+        parent.msgbox("EAB KID and HMAC key must both be provided.", false);
         return;
       }
       $.cjax({
         url: "/api/acme/autoRenew/ca",
         method: "POST",
-        data: { action: "save", name: name, type: "custom", email: email, url: url, skipTLS: $("#skipTLSCheckbox").is(":checked"), setDefault: false },
+        data: {
+          action: "save", id: editingCAProfileID, name: name, type: "custom",
+          email: email, url: url, skipTLS: $("#managedCAProfileSkipTLS").is(":checked"),
+          setDefault: $("#managedCAProfileDefault").is(":checked")
+        },
         success: function(response) {
           if (response.error) { parent.msgbox(response.error, false); return; }
           var profileID = response.id;
-          var kid = $("#eab_kid").val().trim(), hmac = $("#eab_hmac").val().trim();
-          if ((kid && !hmac) || (!kid && hmac)) {
-            parent.msgbox("EAB KID and HMAC key must both be provided.", false);
-            return;
-          }
           var finish = function() {
-            $("#caProfileName, #caURL, #eab_kid, #eab_hmac").val("");
-            loadACMEProfiles(profileID);
+            loadACMEProfiles(profileID, !wasEditing);
             if (parent.initManagedDomainCertificateList) { parent.initManagedDomainCertificateList(); }
             parent.msgbox("Custom ACME Server profile saved");
           };
           if (kid && hmac) {
-            $.get("/api/acme/autoRenew/setEAB", { authorityID: profileID, acmeDirectoryURL: url, kid: kid, hmacEncoded: hmac }, finish);
-          } else { finish(); }
-        }
+            $.ajax({
+              url: "/api/acme/autoRenew/setEAB",
+              method: "GET",
+              data: { authorityID: profileID, acmeDirectoryURL: url, kid: kid, hmacEncoded: hmac },
+              success: function(eabResponse) {
+                if (eabResponse.error) { parent.msgbox("EAB update failed: " + eabResponse.error, false); return; }
+                finish();
+              },
+              error: function() { parent.msgbox("EAB update failed.", false); }
+            });
+          } else {
+            finish();
+          }
+        },
+        error: function() { parent.msgbox("Failed to save Custom ACME Server profile.", false); }
+      });
+    }
+
+    function deleteCustomCAProfile() {
+      if (!editingCAProfileID || !confirm("Delete this Custom ACME Server profile?")) { return; }
+      $.cjax({
+        url: "/api/acme/autoRenew/ca",
+        method: "POST",
+        data: { action: "delete", id: editingCAProfileID },
+        success: function(response) {
+          if (response.error) { parent.msgbox(response.error, false, 7000); return; }
+          resetCustomCAProfileEditor();
+          loadACMEProfiles();
+          if (parent.initManagedDomainCertificateList) { parent.initManagedDomainCertificateList(); }
+          parent.msgbox("Custom ACME Server profile deleted");
+        },
+        error: function() { parent.msgbox("Failed to delete Custom ACME Server profile.", false); }
       });
     }
 
@@ -467,22 +603,29 @@
     let enableTrigerOnChangeEvent = true;
     $(".accordion").accordion();
     $(".dropdown").dropdown();
-    $("#dnsChallengeProfile").dropdown({ onChange: function(value) {
-      if (value === "__add__") {
-        $("#dnsChallengeProfile").dropdown("set selected", "");
-        openDNSChallengeProfileEditor(true);
+
+    $("#caProfileManagerSelect").dropdown({ onChange: function(value) {
+      if (suppressCAProfileManagerChange) { return; }
+      if (value === "__add_custom__") {
+        openCustomCAProfileEditor();
+      } else if (value) {
+        editCustomCAProfile(value);
       } else {
-        selectDNSProfileForNewCertificate = false;
-        $(".dnsChallengeOptions").toggle(value !== "");
+        $("#caProfileEditor").hide();
       }
     }});
     $("#dnsProfileManagerSelect").dropdown({ onChange: function(value) {
       if (suppressDNSProfileManagerChange) { return; }
       if (value === "__add__") {
-        openDNSChallengeProfileEditor(false);
+        openDNSChallengeProfileEditor(true);
       } else if (value) {
+        selectDNSProfileForNewCertificate = false;
+        $(".dnsChallengeOptions").show();
         editDNSChallengeProfile(value);
       } else {
+        selectDNSProfileForNewCertificate = false;
+        $(".dnsChallengeOptions").hide();
+        $("#editDNSProfileSelected").hide();
         $("#dnsProfileEditor").hide();
       }
     }});
@@ -681,46 +824,24 @@
     // Button click event handler for obtaining certificate
     $("#obtainButton").click(function() {
       $("#obtainButton").addClass("loading").addClass("disabled");
-      updateCertificateEAB(function(succ){
-        if (succ){
-          //Continue to next step
-          updateCertificateDNS(function(succ){
-            if (succ){
-              obtainCertificate(function(succ){
-                $("#obtainButton").removeClass("loading").removeClass("disabled");
-              });
-            }else{
-              $("#obtainButton").removeClass("loading").removeClass("disabled");
-              console.log("update Certificate DNS process halted");
-            }
+      updateCertificateDNS(function(succ){
+        if (succ) {
+          obtainCertificate(function(){
+            $("#obtainButton").removeClass("loading").removeClass("disabled");
           });
-        }else{
-          console.log("Update Certificate EAB process halted");
+        } else {
           $("#obtainButton").removeClass("loading").removeClass("disabled");
+          console.log("Update Certificate DNS process halted");
         }
       });
       
       
     });
     
-    // On CA change, reveal the custom profile editor only for the Add option.
-    $("input[name=ca]").on('change', function() {
-      var addingCustom = this.value === "__add_custom__";
-      var selected = caProfiles.find(function(profile){ return profile.id === this.value; }.bind(this));
-      $("#caInput").toggle(addingCustom);
-      $("#caProfileName").toggle(addingCustom);
-      $("#saveCustomCAProfile").toggle(addingCustom);
-      $("#kidInput").toggle(addingCustom);
-      $("#hmacInput").toggle(addingCustom);
-      $("#skipTLS").toggle(addingCustom);
-      if (selected) {
-        $("#caRegisterEmail").val(selected.email || "");
-        $("#caURL").val(selected.url || "");
-        $("#skipTLSCheckbox").prop("checked", selected.skipTLS === true);
-      }
-    });
+    // CA selection is independent from profile editing. Only the manager edits custom CAs.
 
-    function renderDNSProviderCredentials(providerName, hasStoredCredentials) {
+    function renderDNSProviderCredentials(providerName, hasStoredCredentials, publicCredentials) {
+      publicCredentials = publicCredentials || {};
       if (!providerName) {
         $("#dnsCredentialsField").hide();
         $("#dnsProviderAPIFields").empty();
@@ -735,12 +856,13 @@
         let optionalFieldsHTML = "";
         for (const [key, datatype] of Object.entries(data)) {
           const storedPlaceholder = hasStoredCredentials ? "Stored value (leave empty to keep)" : "";
+          const isSensitive = /key|password|token|secret/i.test(key);
           if (datatype == "int"){
             let defaultValue = 10;
             if (key == "HTTPTimeout"){ defaultValue = 300; }
             $("#dnsProviderAPIFields").append(`<div class="ui fluid labeled dnsConfigField input typeint" key="${key}" style="margin-top: 0.2em;">
               <div class="ui basic blue label" style="font-weight: 300;">${key}</div>
-              <input type="number" ${hasStoredCredentials ? 'placeholder="' + storedPlaceholder + '"' : 'value="' + defaultValue + '"'}>
+              <input type="${isSensitive ? 'password' : 'number'}" ${hasStoredCredentials && isSensitive ? 'placeholder="' + storedPlaceholder + '"' : 'value="' + defaultValue + '"'}>
             </div>`);
           } else if (datatype == "bool"){
             booleanFieldsHTML += (`<div class="ui checkbox dnsConfigField" key="${key}" style="margin-top: 1em !important; padding-left: 0.4em;">
@@ -754,13 +876,13 @@
             else if (key == "PropagationTimeout"){ defaultIntValue = 600; defaultMinValue = 30; }
             optionalFieldsHTML += (`<div class="ui fluid labeled dnsConfigField small input" key="${key}" style="margin-top: 0.2em;">
               <div class="ui basic blue label" style="font-weight: 300;">${key}</div>
-              <input type="number" min="${defaultMinValue}" ${hasStoredCredentials ? 'placeholder="' + storedPlaceholder + '"' : 'value="' + defaultIntValue + '"'}>
+              <input type="${isSensitive ? 'password' : 'number'}" min="${defaultMinValue}" ${hasStoredCredentials && isSensitive ? 'placeholder="' + storedPlaceholder + '"' : 'value="' + defaultIntValue + '"'}>
               <div class="ui basic label" style="font-weight: 300;">secs</div>
             </div>`);
           } else {
             $("#dnsProviderAPIFields").append(`<div class="ui fluid labeled input dnsConfigField" key="${key}" style="margin-top: 0.2em;">
               <div class="ui basic label" style="font-weight: 300;">${key}</div>
-              <input type="text" placeholder="${storedPlaceholder}">
+              <input type="${isSensitive ? 'password' : 'text'}" placeholder="${isSensitive ? storedPlaceholder : ''}">
             </div>`);
           }
         }
@@ -768,6 +890,18 @@
         $("#dnsProviderAPIFields").append(booleanFieldsHTML);
         if (booleanFieldsHTML != "") { $("#dnsProviderAPIFields .dnsConfigField.checkbox").checkbox(); }
         $("#dnsProviderAPIFields").append(optionalFieldsHTML);
+        // Restore public values for non-secret fields. Secret values never leave the server.
+        $("#dnsProviderAPIFields .dnsConfigField").each(function(){
+          var field = $(this);
+          var key = field.attr("key");
+          if (!Object.prototype.hasOwnProperty.call(publicCredentials, key)) { return; }
+          var value = publicCredentials[key];
+          if (field.hasClass("checkbox")) {
+            field.checkbox(value === true ? "set checked" : "set unchecked");
+          } else {
+            field.find("input").val(value == null ? "" : value);
+          }
+        });
         dnsCredentialFormDirty = false;
         $("#dnsProviderAPIFields").off("input.dnsprofile change.dnsprofile")
           .on("input.dnsprofile change.dnsprofile", "input", function(){ dnsCredentialFormDirty = true; });
@@ -782,7 +916,7 @@
       let providerName = $("#dnsProvider").dropdown("get value");
       let keepStoredCredentials = editingDNSProfileID !== "" &&
         providerName === editingDNSProfileProvider && editingDNSProfileHasCredentials;
-      renderDNSProviderCredentials(providerName, keepStoredCredentials);
+      renderDNSProviderCredentials(providerName, keepStoredCredentials, keepStoredCredentials ? editingDNSProfilePublicCredentials : {});
     });
 
     // Get filename form domains and input
@@ -808,33 +942,6 @@
       return filename;
     }
       
-
-    // Update EAB values for autorenewal
-    function updateCertificateEAB(callback=undefined) {
-      var selectedCAID = $("#ca").dropdown("get value");
-      var selectedCA = caProfiles.find(function(profile){ return profile.id === selectedCAID; });
-      var kid = $("#eab_kid").val().trim();
-      var hmac = $("#eab_hmac").val().trim();
-      if (!selectedCA || kid === "" || hmac === "") {
-        if (callback) { callback(true); }
-        return;
-      }
-      $.ajax({
-        url: "/api/acme/autoRenew/setEAB",
-        method: "GET",
-        data: { authorityID: selectedCA.id, acmeDirectoryURL: selectedCA.url || "", kid: kid, hmacEncoded: hmac },
-        success: function(response) {
-          if (response.error) {
-            parent.msgbox(response.error, false, 12000);
-            if (callback) { callback(false); }
-          } else if (callback) { callback(true); }
-        },
-        error: function() {
-          parent.msgbox("Failed to update EAB configuration", false);
-          if (callback) { callback(false); }
-        }
-      });
-    }
 
     //Read DNS credential from form and generate a key value structure that looks like
     // the old DNSCredential TextArea input
@@ -864,7 +971,7 @@
 
     // Update DNS values for autorenewal
     function updateCertificateDNS(callback=undefined) {
-      if ($("#dnsChallengeProfile").dropdown("get value") === "__add__") {
+      if ($("#dnsProfileManagerSelect").dropdown("get value") === "__add__") {
         parent.msgbox("Save the DNS Challenge Profile before requesting the certificate.", false, 6000);
         if (callback) { callback(false); }
         return;
@@ -888,7 +995,7 @@
         if (callback) { callback(false); }
         return;
       }
-      var selectedDNSProfileID = $("#dnsChallengeProfile").dropdown("get value");
+      var selectedDNSProfileID = $("#dnsProfileManagerSelect").dropdown("get value");
       if (selectedDNSProfileID === "__add__") {
         parent.msgbox("Save the DNS Challenge Profile before requesting the certificate.", false, 6000);
         if (callback) { callback(false); }
@@ -984,7 +1091,7 @@
     
 
     function toggleDnsChallenge(){
-      var selected = $("#dnsChallengeProfile").dropdown("get value");
+      var selected = $("#dnsProfileManagerSelect").dropdown("get value");
       if (selected === "__add__") { openDNSChallengeProfileEditor(); }
       else { $(".dnsChallengeOptions").toggle(selected !== ""); }
     }

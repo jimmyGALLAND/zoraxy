@@ -47,8 +47,8 @@ type CertificateAuthority struct {
 	SkipTLS bool   `json:"skipTLS"`
 }
 
-// DNSChallengeProfile stores reusable DNS-01 provider settings. Credentials are
-// kept in the database and are never included in API responses.
+// DNSChallengeProfile stores reusable DNS-01 provider settings. Sensitive
+// credentials stay in the database; only non-secret settings are exposed to editors.
 type DNSChallengeProfile struct {
 	ID             string `json:"id"`
 	Name           string `json:"name"`
@@ -57,9 +57,14 @@ type DNSChallengeProfile struct {
 	HasCredentials bool   `json:"hasCredentials"`
 }
 
+type dnsChallengeProfileView struct {
+	DNSChallengeProfile
+	PublicCredentials map[string]interface{} `json:"publicCredentials,omitempty"`
+}
+
 type dnsChallengeProfileResponse struct {
-	Profiles    []DNSChallengeProfile `json:"profiles"`
-	Assignments map[string]string     `json:"assignments"`
+	Profiles    []dnsChallengeProfileView `json:"profiles"`
+	Assignments map[string]string         `json:"assignments"`
 }
 
 type certificateAuthorityResponse struct {
@@ -1111,12 +1116,24 @@ func (a *AutoRenewer) uniqueDNSChallengeProfileID(name string) string {
 // persisted separately from the public profile list.
 func (a *AutoRenewer) HandleDNSChallengeProfiles(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet {
-		profiles := make([]DNSChallengeProfile, len(a.RenewerConfig.DNSChallengeProfiles))
-		copy(profiles, a.RenewerConfig.DNSChallengeProfiles)
-		for i := range profiles {
-			profiles[i].HasCredentials = a.AcmeHandler != nil && a.AcmeHandler.Database != nil &&
-				a.AcmeHandler.Database.TableExists("acme") &&
-				a.AcmeHandler.Database.KeyExists("acme", dnsProfileCredentialsKey(profiles[i].ID))
+		profiles := make([]dnsChallengeProfileView, len(a.RenewerConfig.DNSChallengeProfiles))
+		for i, profile := range a.RenewerConfig.DNSChallengeProfiles {
+			profiles[i].DNSChallengeProfile = profile
+			if a.AcmeHandler == nil || a.AcmeHandler.Database == nil || !a.AcmeHandler.Database.TableExists("acme") {
+				continue
+			}
+			credentialsKey := dnsProfileCredentialsKey(profile.ID)
+			profiles[i].HasCredentials = a.AcmeHandler.Database.KeyExists("acme", credentialsKey)
+			if !profiles[i].HasCredentials { continue }
+			var storedCredentials string
+			if err := a.AcmeHandler.Database.Read("acme", credentialsKey, &storedCredentials); err != nil { continue }
+			var credentialValues map[string]interface{}
+			if err := json.Unmarshal([]byte(storedCredentials), &credentialValues); err != nil { continue }
+			publicValues := make(map[string]interface{})
+			for key, value := range credentialValues {
+				if !isSensitiveDNSCredentialKey(key) { publicValues[key] = value }
+			}
+			if len(publicValues) > 0 { profiles[i].PublicCredentials = publicValues }
 		}
 		response := dnsChallengeProfileResponse{Profiles: profiles, Assignments: a.RenewerConfig.DNSChallengeAssignments}
 		if response.Assignments == nil { response.Assignments = map[string]string{} }
@@ -1142,7 +1159,11 @@ func (a *AutoRenewer) HandleDNSChallengeProfiles(w http.ResponseWriter, r *http.
 			return
 		}
 		profile := DNSChallengeProfile{ID:id, Name:name, Provider:provider, DNSServers:strings.TrimSpace(dnsServers)}
+		previousProvider := ""
 		if id != "" {
+			if oldProfile, ok := a.dnsChallengeProfileByID(id); ok {
+				previousProvider = oldProfile.Provider
+			}
 			if oldProfile, ok := a.dnsChallengeProfileByID(id); ok && oldProfile.Provider != provider && credentials == "" {
 				utils.SendErrorResponse(w, "New DNS credentials are required when changing the provider")
 				return
@@ -1173,6 +1194,24 @@ func (a *AutoRenewer) HandleDNSChallengeProfiles(w http.ResponseWriter, r *http.
 			return
 		}
 		if credentials != "" {
+			// When editing a profile, blank secret fields mean "keep the stored value".
+			// Merge them server-side so updating a public setting cannot erase a secret.
+			if previousProvider == provider &&
+				a.AcmeHandler.Database.KeyExists("acme", dnsProfileCredentialsKey(id)) {
+				var existingJSON string
+				if err := a.AcmeHandler.Database.Read("acme", dnsProfileCredentialsKey(id), &existingJSON); err == nil {
+					var existingValues, incomingValues map[string]interface{}
+					if json.Unmarshal([]byte(existingJSON), &existingValues) == nil && json.Unmarshal([]byte(credentials), &incomingValues) == nil {
+						if incomingValues == nil { incomingValues = make(map[string]interface{}) }
+						for key, oldValue := range existingValues {
+							if !isSensitiveDNSCredentialKey(key) { continue }
+							newValue, exists := incomingValues[key]
+							if !exists || newValue == nil || newValue == "" { incomingValues[key] = oldValue }
+						}
+						if merged, err := json.Marshal(incomingValues); err == nil { credentials = string(merged) }
+					}
+				}
+			}
 			if err := a.AcmeHandler.Database.Write("acme", dnsProfileCredentialsKey(profile.ID), credentials); err != nil {
 				utils.SendErrorResponse(w, "Failed to save DNS credentials: "+err.Error())
 				return
@@ -1215,6 +1254,12 @@ func (a *AutoRenewer) HandleDNSChallengeProfiles(w http.ResponseWriter, r *http.
 	default:
 		utils.SendErrorResponse(w, "Invalid action")
 	}
+}
+
+func isSensitiveDNSCredentialKey(key string) bool {
+	lowerKey := strings.ToLower(key)
+	return strings.Contains(lowerKey, "key") || strings.Contains(lowerKey, "password") ||
+		strings.Contains(lowerKey, "token") || strings.Contains(lowerKey, "secret")
 }
 
 func dnsProfileCredentialsKey(id string) string { return "dns_profile_" + id + "_credentials" }
