@@ -69,10 +69,16 @@
     }
     #acme .acme-renew-cert-item .acme-renew-alt-toggle {
         flex: 0 0 auto;
-        margin: 0;
-        padding: 0.2em;
+        margin: 0 !important;
+        padding: 0.2em !important;
         cursor: pointer;
-        color: #70aee8;
+        color: #70aee8 !important;
+        background: transparent !important;
+        box-shadow: none !important;
+    }
+    #acme .acme-renew-cert-item.selected .acme-renew-alt-toggle {
+        color: #70aee8 !important;
+        background: transparent !important;
     }
     #acme .acme-renew-cert-item .acme-renew-alt-list {
         display: none;
@@ -89,8 +95,9 @@
         padding: 0.55em 0.75em;
         border: 1px solid rgba(34,36,38,.2);
         border-radius: 0.25em;
-        background: #fff;
-        color: #70aee8;
+        background: var(--theme_bg_primary, #fff);
+        color: var(--text_color, #414141);
+        border-color: var(--divider_color, rgba(34,36,38,.2));
         box-shadow: 0 2px 8px rgba(0,0,0,.2);
         white-space: normal;
         font-weight: normal;
@@ -100,18 +107,27 @@
     #acme .acme-renew-cert-item .acme-renew-alt-list .acme-renew-cert-alias {
         display: block;
         overflow-wrap: anywhere;
-        color: #70aee8;
+        color: #70aee8 !important;
+    }
+    body.darkTheme #acme .acme-renew-cert-item .acme-renew-alt-list {
+        background: var(--theme_bg_primary) !important;
+        color: var(--text_color) !important;
+        border-color: var(--divider_color) !important;
     }
     #acme .acme-renew-cert-item.alt-list-open { z-index: 1001; }
     #acme .acme-renew-cert-item.selected {
-        background: #d7f2df !important;
-        border-color: #75c58c !important;
-        color: #185b2b !important;
-        outline: 1px solid #58ad70;
+        background: rgba(33,186,69,.16) !important;
+        border-color: #21ba45 !important;
+        color: var(--text_color, #185b2b) !important;
+        outline: 1px solid #21ba45;
         outline-offset: 1px;
-        box-shadow: 0 0 0 2px rgba(40, 167, 69, .13);
+        box-shadow: 0 0 0 2px rgba(33,186,69,.12);
     }
-    #acme .acme-renew-cert-item.selected .acme-renew-cert-alias { color: #367b50; }
+    #acme .acme-renew-cert-item.selected .acme-renew-cert-alias { color: #70aee8 !important; }
+    body.darkTheme #acme .acme-renew-cert-item.selected {
+        background: rgba(33,186,69,.22) !important;
+        color: var(--text_color) !important;
+    }
     #acme .acme-renew-cert-item .acme-renew-cert-alias { color: #70aee8; font-style: italic; font-weight: normal; }
     #acme .acme-renew-cert-item .expiredDomain { color: #ee1f1f; font-weight: 600; }
     #acme .acme-renew-policy-list tr.acme-renew-drop-target > td { background: rgba(33,133,208,.10); }
@@ -220,7 +236,7 @@
         <p>Move certificates between the two lists to define the automatic renewal policy. Double-click a certificate or drag it to the other list to move it.</p>
         <div class="acme-renew-policy-board">
             <table id="acmeRenewDisabledTable" class="ui very compact celled table acme-renew-policy-list">
-                <thead><tr><th><i class="green check circle icon"></i> Not enabled for auto-renew</th></tr></thead>
+                <thead><tr><th><i class="red times circle icon"></i> Not enabled for auto-renew</th></tr></thead>
                 <tbody id="acmeRenewDisabledList"><tr><td><div class="acme-renew-cert-row"></div></td></tr></tbody>
             </table>
             <div class="acme-renew-policy-controls">
@@ -230,7 +246,7 @@
                 <button id="acmeRenewMoveAllLeft" class="ui basic button" title="Disable auto-renew for all certificates">&lt;&lt;</button>
             </div>
             <table id="acmeRenewEnabledTable" class="ui very compact celled table acme-renew-policy-list">
-                <thead><tr><th><i class="red times circle icon"></i> Enabled for auto-renew</th></tr></thead>
+                <thead><tr><th><i class="green check circle icon"></i> Enabled for auto-renew</th></tr></thead>
                 <tbody id="acmeRenewEnabledList"><tr><td><div class="acme-renew-cert-row"></div></td></tr></tbody>
             </table>
         </div>
@@ -347,7 +363,7 @@
         item.append(primary);
         var aliases = record.domains.slice(1);
         if (aliases.length) {
-            item.append($("<i class='info circle icon acme-renew-alt-toggle' title='Show alternative domain names'>"));
+            item.append($("<i class='angle down icon acme-renew-alt-toggle' title='Show alternative domain names'>"));
             var altList = $("<div class='acme-renew-alt-list'>");
             aliases.forEach(function(domain) {
                 altList.append($("<span class='acme-renew-cert-alias'>").text(domain));
@@ -425,21 +441,32 @@
 
     function bindRenewPolicyInteractions() {
         $(document).off(".acmeRenewBoard");
+        function closeRenewAltLists(exceptItem) {
+            $(".acme-renew-cert-item").not(exceptItem).removeClass("alt-list-open").children(".acme-renew-alt-list").hide();
+        }
+        function openRenewAltList(item) {
+            closeRenewAltLists(item);
+            item.addClass("alt-list-open").children(".acme-renew-alt-list").show();
+        }
+        $(document).on("mouseenter.acmeRenewBoard",".acme-renew-alt-toggle",function(){
+            openRenewAltList($(this).closest(".acme-renew-cert-item"));
+        });
         $(document).on("click.acmeRenewBoard",".acme-renew-alt-toggle",function(event){
             event.preventDefault();
             event.stopPropagation();
             var item = $(this).closest(".acme-renew-cert-item");
-            var list = item.children(".acme-renew-alt-list");
-            var wasOpen = list.is(":visible");
-            $(".acme-renew-cert-item").removeClass("alt-list-open").children(".acme-renew-alt-list").hide();
-            if (!wasOpen) {
-                item.addClass("alt-list-open");
-                list.show();
+            if (item.hasClass("alt-list-open")) {
+                item.removeClass("alt-list-open").children(".acme-renew-alt-list").hide();
+            } else {
+                openRenewAltList(item);
             }
+        });
+        $(document).on("mouseleave.acmeRenewBoard",".acme-renew-cert-item",function(){
+            $(this).removeClass("alt-list-open").children(".acme-renew-alt-list").hide();
         });
         $(document).on("click.acmeRenewBoard",".acme-renew-cert-item",function(event){ event.preventDefault(); selectRenewCertificate($(this).attr("data-filename"),$(this).attr("data-side"),event); });
         $(document).on("click.acmeRenewBoard",function(){
-            $(".acme-renew-cert-item").removeClass("alt-list-open").children(".acme-renew-alt-list").hide();
+            closeRenewAltLists();
         });
         $(document).on("dblclick.acmeRenewBoard",".acme-renew-cert-item",function(event){ event.preventDefault(); var filename=$(this).attr("data-filename"), side=$(this).attr("data-side"); moveRenewCertificates(side,side==="disabled"?"enabled":"disabled",[filename]); });
         $(document).on("dragstart.acmeRenewBoard",".acme-renew-cert-item",function(event){ draggedRenewCertificate=$(this).attr("data-filename"); event.originalEvent.dataTransfer.setData("text/plain",draggedRenewCertificate); event.originalEvent.dataTransfer.effectAllowed="move"; });
