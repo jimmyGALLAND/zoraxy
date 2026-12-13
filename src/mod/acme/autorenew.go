@@ -750,6 +750,12 @@ func (a *AutoRenewer) HandleRenewPolicy(w http.ResponseWriter, r *http.Request) 
 	utils.SendJSONResponse(w, string(js))
 }
 
+ // HandleGetEarlyRenewDays exposes the active renewal lead time to the UI.
+func (a *AutoRenewer) HandleGetEarlyRenewDays(w http.ResponseWriter, r *http.Request) {
+	js, _ := json.Marshal(a.EarlyRenewDays)
+	utils.SendJSONResponse(w, string(js))
+}
+
 func (a *AutoRenewer) HandleRenewNow(w http.ResponseWriter, r *http.Request) {
 	var renewedDomains []string
 	var err error
