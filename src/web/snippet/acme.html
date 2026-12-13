@@ -235,18 +235,6 @@
       <div class="field">
         <button type="button" class="ui basic mini button" id="editDNSProfileSelected" onclick="editSelectedDNSChallengeProfile();" style="display:none;"><i class="edit icon"></i> Edit selected DNS Challenge Profile</button>
       </div>
-      <div class="field dnsChallengeOptions" style="display:none;">
-        <div class="ui checkbox">
-          <input type="checkbox" id="disableRecursiveNssCheckbox">
-          <label>Disable Recursive NSs Propagation Check</label>
-        </div>
-      </div>
-      <div class="field dnsChallengeOptions" style="display:none;">
-        <div class="ui checkbox">
-          <input type="checkbox" id="disableAuthoritativeNssCheckbox">
-          <label>Disable Authoritative NSs Propagation Check</label>
-        </div>
-      </div>
       <div id="dnsProfileEditor" style="display:none;">
         <div class="two fields">
           <div class="field">
@@ -272,6 +260,11 @@
           <label>DNS custom (optional nameservers)</label>
           <input id="dnsInput" type="text" placeholder="1.1.1.1:53, 8.8.8.8:53">
         </div>
+        <div class="ui segment" style="margin-top:1rem;">
+          <h4 class="ui header">DNS Propagation Checks</h4>
+          <div class="field"><div class="ui checkbox"><input type="checkbox" id="disableRecursiveNssCheckbox"><label>Disable Recursive NSs Propagation Check</label></div></div>
+          <div class="field"><div class="ui checkbox"><input type="checkbox" id="disableAuthoritativeNssCheckbox"><label>Disable Authoritative NSs Propagation Check</label></div></div>
+        </div>
         <div class="field">
           <button type="button" class="ui primary button" onclick="saveDNSChallengeProfile();"><i class="save icon"></i> Save DNS Challenge Profile</button>
           <button type="button" class="ui basic button" onclick="resetDNSChallengeProfileEditor();">Cancel</button>
@@ -282,6 +275,7 @@
 
   <div class="field" style="margin-top:1.5rem;">
     <button id="obtainButton" class="ui basic button" type="button"><i class="yellow refresh icon"></i> Get Certificate</button>
+    <button id="cancelObtainButton" class="ui red basic button" type="button" style="display:none;"><i class="stop icon"></i> Cancel request</button>
   </div>
   <div class="ui divider"></div>
   <small>First time setting up HTTPS?<br>Try out our <a href="../tools/https.html" target="_blank">wizard</a></small>
@@ -303,6 +297,7 @@
     let suppressDNSProfileManagerChange = false;
     let selectDNSProfileForNewCertificate = false;
     let suppressCAProfileManagerChange = false;
+    let activeCertificateRequest = null;
 
     function loadACMEProfiles(selectedID, selectForCertificate) {
       $.get("/api/acme/autoRenew/ca", function(data) {
@@ -361,7 +356,6 @@
         suppressDNSProfileManagerChange = true;
         $("#dnsProfileManagerSelect").dropdown("set selected", selectedProfileID);
         suppressDNSProfileManagerChange = false;
-        $(".dnsChallengeOptions").toggle(selectedProfileID !== "");
         if (selectedProfileID) {
           $("#editDNSProfileSelected").hide();
           editDNSChallengeProfile(selectedProfileID);
@@ -379,6 +373,8 @@
       editingDNSProfileHasCredentials = false;
       editingDNSProfilePublicCredentials = {};
       $("#dnsProfileName, #dnsInput").val("");
+      $("#disableRecursiveNssCheckbox").prop("checked", true).parent().checkbox("refresh");
+      $("#disableAuthoritativeNssCheckbox").prop("checked", false).parent().checkbox("refresh");
       $("#editDNSProfileSelected").hide();
       $("#dnsProfileEditor").show();
       $("#dnsProvider").dropdown("clear");
@@ -398,12 +394,12 @@
       editingDNSProfileHasCredentials = false;
       editingDNSProfilePublicCredentials = {};
       $("#dnsProfileName, #dnsInput").val("");
+      $("#disableRecursiveNssCheckbox, #disableAuthoritativeNssCheckbox").prop("checked", false).parent().checkbox("refresh");
       $("#dnsProfileEditor").hide();
       if ($("#dnsProfileManagerSelect").dropdown("get value") === "__add__") {
         suppressDNSProfileManagerChange = true;
         $("#dnsProfileManagerSelect").dropdown("set selected", "");
         suppressDNSProfileManagerChange = false;
-        $(".dnsChallengeOptions").hide();
       }
       $("#dnsProvider").dropdown("clear");
       $("#dnsCredentialsField").hide();
@@ -431,6 +427,8 @@
       $("#dnsProfileEditor").show();
       $("#dnsProfileName").val(profile.name);
       $("#dnsInput").val(profile.dnsCustom || "");
+      $("#disableRecursiveNssCheckbox").prop("checked", profile.disableRecursiveNssCheck === true).parent().checkbox("refresh");
+      $("#disableAuthoritativeNssCheckbox").prop("checked", profile.disableAuthoritativeNssCheck === true).parent().checkbox("refresh");
       editingDNSProfileProvider = profile.provider;
       editingDNSProfileHasCredentials = profile.hasCredentials === true;
       editingDNSProfilePublicCredentials = profile.publicCredentials || {};
@@ -450,11 +448,14 @@
         parent.msgbox("Profile Name and DNS Provider are required.", false);
         return;
       }
+      var disableRecursiveNss = $("#disableRecursiveNssCheckbox").is(":checked");
+      var disableAuthoritativeNss = $("#disableAuthoritativeNssCheckbox").is(":checked");
+      if (disableRecursiveNss && disableAuthoritativeNss) { parent.msgbox("At least one DNS propagation check must remain enabled.", false); return; }
       var credentials = dnsCredentialFormDirty ? JSON.stringify(readDnsCredentials()) : "";
       $.cjax({
         url: "/api/acme/autoRenew/dnsProfiles",
         method: "POST",
-        data: { action: "save", id: editingDNSProfileID, name: name, provider: provider, credentials: credentials, dnsCustom: $("#dnsInput").val().trim() },
+        data: { action: "save", id: editingDNSProfileID, name: name, provider: provider, credentials: credentials, dnsCustom: $("#dnsInput").val().trim(), disableRecursiveNssCheck: disableRecursiveNss, disableAuthoritativeNssCheck: disableAuthoritativeNss },
         success: function(response) {
           if (response.error) { parent.msgbox(response.error, false); return; }
           var savedID = response.id;
@@ -620,11 +621,9 @@
         openDNSChallengeProfileEditor(true);
       } else if (value) {
         selectDNSProfileForNewCertificate = false;
-        $(".dnsChallengeOptions").show();
         editDNSChallengeProfile(value);
       } else {
         selectDNSProfileForNewCertificate = false;
-        $(".dnsChallengeOptions").hide();
         $("#editDNSProfileSelected").hide();
         $("#dnsProfileEditor").hide();
       }
@@ -821,6 +820,13 @@
     }
     initDomainFileList();
 
+    // Abort the active HTTP request; the server uses r.Context() to stop ACME.
+    $("#cancelObtainButton").click(function() {
+      if (activeCertificateRequest) {
+        activeCertificateRequest.abort();
+      }
+    });
+
     // Button click event handler for obtaining certificate
     $("#obtainButton").click(function() {
       $("#obtainButton").addClass("loading").addClass("disabled");
@@ -1011,10 +1017,11 @@
       var selectedDNSProfile = dnsProfiles.find(function(profile){ return profile.id === dnsProfile; });
       var dns = dnsProfile !== "";
       var dnsServers = selectedDNSProfile ? (selectedDNSProfile.dnsCustom || "") : "";
-      var disableRecursiveNss = $("#disableRecursiveNssCheckbox")[0].checked;
-      var disableAuthoritativeNss = $("#disableAuthoritativeNssCheckbox")[0].checked;
+      var disableRecursiveNss = selectedDNSProfile ? selectedDNSProfile.disableRecursiveNssCheck === true : false;
+      var disableAuthoritativeNss = selectedDNSProfile ? selectedDNSProfile.disableAuthoritativeNssCheck === true : false;
 
-      $.ajax({
+      $("#cancelObtainButton").show();
+      activeCertificateRequest = $.ajax({
         url: "/api/acme/obtainCert",
         method: "GET",
         data: {
@@ -1042,10 +1049,18 @@
             if (callback) { callback(true); }
           }
         },
-        error: function() {
-          $("#obtainButton").removeClass("loading").removeClass("disabled");
-          parent.msgbox("Failed to obtain certificate", false, 6000);
+        error: function(xhr, status) {
+          if (status === "abort") {
+            parent.msgbox("Certificate request cancelled", false, 6000);
+          } else {
+            parent.msgbox("Failed to obtain certificate", false, 6000);
+          }
           if (callback) { callback(false); }
+        },
+        complete: function() {
+          activeCertificateRequest = null;
+          $("#cancelObtainButton").hide();
+          $("#obtainButton").removeClass("loading").removeClass("disabled");
         }
       });
     }
@@ -1093,7 +1108,6 @@
     function toggleDnsChallenge(){
       var selected = $("#dnsProfileManagerSelect").dropdown("get value");
       if (selected === "__add__") { openDNSChallengeProfileEditor(); }
-      else { $(".dnsChallengeOptions").toggle(selected !== ""); }
     }
 
     //Grab the longest common suffix of all domains

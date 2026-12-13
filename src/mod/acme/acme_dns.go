@@ -1,9 +1,13 @@
 package acme
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/url"
 	"strconv"
+	"time"
 
 	"github.com/go-acme/lego/v5/challenge"
 	"imuslab.com/zoraxy/mod/acme/acmedns"
@@ -18,27 +22,17 @@ func GetDnsChallengeProviderByName(dnsProvider string, dnsCredentials string, pp
 		return nil, err
 	}
 
-	// Clear the PollingInterval and PropagationTimeout field and conert to int
-	userDefinedPollingInterval := 2
-	if dnsCredentialsMap["PollingInterval"] != nil {
-		userDefinedPollingIntervalRaw := dnsCredentialsMap["PollingInterval"].(string)
-		delete(dnsCredentialsMap, "PollingInterval")
-		convertedPollingInterval, err := strconv.Atoi(userDefinedPollingIntervalRaw)
-		if err == nil {
-			userDefinedPollingInterval = convertedPollingInterval
-		}
-	}
+	// PollingInterval and PropagationTimeout are provider-level challenge
+	// settings. JSON numbers are decoded as float64, while older saved profiles
+	// may still contain strings; accept both without panicking.
+	userDefinedPollingInterval := dnsCredentialInt(dnsCredentialsMap["PollingInterval"], 2)
+	delete(dnsCredentialsMap, "PollingInterval")
 
 	userDefinedPropagationTimeout := ppgTimeout
-	if dnsCredentialsMap["PropagationTimeout"] != nil {
-		userDefinedPropagationTimeoutRaw := dnsCredentialsMap["PropagationTimeout"].(string)
-		delete(dnsCredentialsMap, "PropagationTimeout")
-		convertedPropagationTimeout, err := strconv.Atoi(userDefinedPropagationTimeoutRaw)
-		if err == nil {
-			// Overwrite the default propagation timeout if it is requeted from UI
-			userDefinedPropagationTimeout = convertedPropagationTimeout
-		}
+	if value, exists := dnsCredentialsMap["PropagationTimeout"]; exists {
+		userDefinedPropagationTimeout = dnsCredentialInt(value, ppgTimeout)
 	}
+	delete(dnsCredentialsMap, "PropagationTimeout")
 
 	providerConfigStructure, err := acmedns.GetProviderConfigStructure(dnsProvider)
 	if err != nil {
@@ -74,11 +68,84 @@ func GetDnsChallengeProviderByName(dnsProvider string, dnsCredentials string, pp
 	dnsCredentials = string(dnsCredentialsBytes)
 
 	// Using acmedns CICD pipeline generated datatype to optain the DNS provider
-	return acmedns.GetDNSProviderByJsonConfig(
+	provider, err := acmedns.GetDNSProviderByJsonConfig(
 		dnsProvider,
 		dnsCredentials,
 		int64(userDefinedPropagationTimeout),
 		int64(userDefinedPollingInterval),
 		hostURL,
 	)
+	if err != nil {
+		return nil, err
+	}
+
+	// Lego may call CleanUp with the already-cancelled challenge context. Use a
+	// short independent context for cleanup so cancellation/timeout does not
+	// leave the TXT record behind. Also clean up best-effort if Present failed
+	// after partially creating the record.
+	safeProvider := &cleanupSafeDNSProvider{Provider: provider}
+	if timeoutProvider, ok := provider.(challenge.ProviderTimeout); ok {
+		return &cleanupSafeDNSProviderWithTimeout{
+			cleanupSafeDNSProvider: safeProvider,
+			timeoutProvider:        timeoutProvider,
+		}, nil
+	}
+	return safeProvider, nil
+}
+
+func dnsCredentialInt(value interface{}, fallback int) int {
+	switch v := value.(type) {
+	case float64:
+		return int(v)
+	case int:
+		return v
+	case int64:
+		return int(v)
+	case json.Number:
+		if parsed, err := v.Int64(); err == nil {
+			return int(parsed)
+		}
+	case string:
+		if parsed, err := strconv.Atoi(v); err == nil {
+			return parsed
+		}
+	}
+	return fallback
+}
+
+type cleanupSafeDNSProvider struct {
+	challenge.Provider
+}
+
+func (p *cleanupSafeDNSProvider) Present(ctx context.Context, domain, token, keyAuth string) error {
+	err := p.Provider.Present(ctx, domain, token, keyAuth)
+	if err == nil {
+		return nil
+	}
+
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if cleanupErr := p.Provider.CleanUp(cleanupCtx, domain, token, keyAuth); cleanupErr != nil {
+		return errors.Join(err, fmt.Errorf("DNS challenge cleanup after failed presentation: %w", cleanupErr))
+	}
+	return err
+}
+
+func (p *cleanupSafeDNSProvider) CleanUp(ctx context.Context, domain, token, keyAuth string) error {
+	if ctx.Err() == nil {
+		return p.Provider.CleanUp(ctx, domain, token, keyAuth)
+	}
+
+	cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	return p.Provider.CleanUp(cleanupCtx, domain, token, keyAuth)
+}
+
+type cleanupSafeDNSProviderWithTimeout struct {
+	*cleanupSafeDNSProvider
+	timeoutProvider challenge.ProviderTimeout
+}
+
+func (p *cleanupSafeDNSProviderWithTimeout) Timeout() (time.Duration, time.Duration) {
+	return p.timeoutProvider.Timeout()
 }
