@@ -309,7 +309,24 @@
         legoCertificateController = null;
    }
 
+   function applyLegoCertificateDialogTheme() {
+        var source = document.querySelector(".standardContainer") || document.body;
+        var textColor = window.getComputedStyle(source).color;
+        var backgroundSource = source;
+        var backgroundColor = "transparent";
+        while (backgroundSource) {
+            backgroundColor = window.getComputedStyle(backgroundSource).backgroundColor;
+            if (backgroundColor && backgroundColor !== "transparent" && backgroundColor !== "rgba(0, 0, 0, 0)") break;
+            backgroundSource = backgroundSource.parentElement;
+        }
+        if (!backgroundColor || backgroundColor === "transparent" || backgroundColor === "rgba(0, 0, 0, 0)") {
+            backgroundColor = window.getComputedStyle(document.documentElement).backgroundColor || "Canvas";
+        }
+        $("#legoCertificateModal").css({backgroundColor: backgroundColor, color: textColor});
+   }
+
    function openLegoCertificateDialog() {
+        applyLegoCertificateDialogTheme();
         legoCertificateFinished = false;
         $("#legoCertificateLog").text("");
         $("#legoCertificateStatus").text("Running Lego ACME procedure…");
