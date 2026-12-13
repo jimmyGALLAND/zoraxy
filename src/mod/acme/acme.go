@@ -330,6 +330,7 @@ func (a *ACMEHandler) ObtainCertWithProfileContext(ctx context.Context, domains 
 		reg = adminUser.Registration
 	} else if client.GetServerMetadata().ExternalAccountRequired {
 		a.logWithContext(ctx, "External Account Required for this ACME Provider", nil)
+		a.logWithContext(ctx, "Registering ACME account with External Account Binding...", nil)
 		// IF KID and HmacEncoded is overidden
 
 		if !a.Database.TableExists("acme") {
@@ -374,6 +375,7 @@ func (a *ACMEHandler) ObtainCertWithProfileContext(ctx context.Context, domains 
 		}
 		// return false, errors.New("External Account Required for this ACME Provider.")
 	} else {
+		a.logWithContext(ctx, "Registering ACME account with the certificate authority...", nil)
 		reg, err = client.Registration.Register(ctx, registration.RegisterOptions{TermsOfServiceAgreed: true})
 		if err != nil {
 			a.logWithContext(ctx, "Unable to register client", err)
@@ -399,6 +401,7 @@ func (a *ACMEHandler) ObtainCertWithProfileContext(ctx context.Context, domains 
 		KeyType: certcrypto.RSA2048,
 	}
 
+	a.logWithContext(ctx, "Submitting certificate order to the ACME server for "+strings.Join(domains, ", "), nil)
 	certificates, err := client.Certificate.Obtain(ctx, request)
 	if err != nil {
 		a.logWithContext(ctx, "Obtain certificate failed", err)
