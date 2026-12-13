@@ -637,7 +637,11 @@
 
                     var $proxy = $('#oidcEditProxyDomain');
                     var selectedDomain = client.proxy_domain || '';
-                    $proxy.empty().append($('<option>').val('').text('No proxy association'));
+                    // Use a non-empty sentinel because Semantic UI treats an empty
+                    // option as a placeholder, which can make it impossible to
+                    // explicitly clear an existing selection.
+                    var noProxyValue = '__no_proxy__';
+                    $proxy.empty().append($('<option>').val(noProxyValue).text('No proxy association'));
                     oidcProxyDomains.forEach(function(domain) {
                         $proxy.append($('<option>').val(domain).text(domain));
                     });
@@ -655,7 +659,7 @@
                     } else {
                         $proxy.dropdown();
                     }
-                    $proxy.dropdown('set selected', selectedDomain);
+                    $proxy.dropdown('set selected', selectedDomain || noProxyValue);
                     $('#oidcEditRedirectURIs').val((client.redirect_uris || []).join('\n'));
                     $('#oidcClientEditModal').modal({ closable: false }).modal('show');
                 });
@@ -688,7 +692,7 @@
             data: JSON.stringify({
                 client_id: $('#oidcEditClientID').val(),
                 name: $('#oidcEditClientName').val().trim(),
-                proxy_domain: $('#oidcEditProxyDomain').val() || '',
+                proxy_domain: $('#oidcEditProxyDomain').val() === '__no_proxy__' ? '' : ($('#oidcEditProxyDomain').val() || ''),
                 redirect_uris: redirectURIs
             }),
             success: function() {
