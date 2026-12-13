@@ -23,12 +23,35 @@
         overflow-y: auto;
     }
 
-    #legoCertificateModal.ui.modal {
-        background: inherit;
-        color: inherit;
-        width: min(760px, calc(100vw - 2rem));
+    #legoCertificateModal {
+        display: none;
+        position: fixed;
+        inset: 0;
+        z-index: 100000;
+        align-items: center;
+        justify-content: center;
+        padding: 1rem;
+        background: rgba(0, 0, 0, .58);
+        box-sizing: border-box;
     }
-    #legoCertificateModal .content { background: inherit; color: inherit; }
+    #legoCertificateModal.is-visible { display: flex; }
+    #legoCertificateModal .lego-certificate-dialog {
+        width: min(760px, calc(100vw - 2rem));
+        max-height: calc(100vh - 2rem);
+        display: flex;
+        flex-direction: column;
+        background: var(--lego-modal-bg, #fff);
+        color: var(--lego-modal-fg, #222);
+        border-radius: 5px;
+        box-shadow: 0 10px 40px rgba(0,0,0,.4);
+        overflow: hidden;
+    }
+    #legoCertificateModal .lego-certificate-header,
+    #legoCertificateModal .lego-certificate-content,
+    #legoCertificateModal .lego-certificate-actions { padding: 1rem 1.25rem; }
+    #legoCertificateModal .lego-certificate-header { font-size: 1.15rem; font-weight: 600; border-bottom: 1px solid rgba(127,127,127,.3); }
+    #legoCertificateModal .lego-certificate-content { overflow: auto; }
+    #legoCertificateModal .lego-certificate-actions { display: flex; justify-content: flex-end; border-top: 1px solid rgba(127,127,127,.3); }
     #legoCertificateLog {
         background: rgba(127,127,127,.14);
         color: inherit;
@@ -42,14 +65,16 @@
         font: 12px/1.5 monospace;
     }
 </style>
-<div class="ui small modal" id="legoCertificateModal">
-    <div class="header">Getting certificate</div>
-    <div class="content">
-        <p id="legoCertificateStatus">Starting Lego ACME procedure…</p>
-        <pre id="legoCertificateLog" role="log" aria-live="polite"></pre>
-    </div>
-    <div class="actions">
-        <button type="button" class="ui button" id="legoCertificateAction">Cancel</button>
+<div id="legoCertificateModal" role="dialog" aria-modal="true" aria-labelledby="legoCertificateTitle">
+    <div class="lego-certificate-dialog">
+        <div class="lego-certificate-header" id="legoCertificateTitle">Getting certificate</div>
+        <div class="lego-certificate-content">
+            <p id="legoCertificateStatus">Starting Lego ACME procedure…</p>
+            <pre id="legoCertificateLog" role="log" aria-live="polite"></pre>
+        </div>
+        <div class="lego-certificate-actions">
+            <button type="button" class="ui button" id="legoCertificateAction">Cancel</button>
+        </div>
     </div>
 </div>
 <script src="script/jsrsasign-all-min.js"></script>
@@ -298,7 +323,7 @@
         legoCertificateFinished = true;
         $("#legoCertificateStatus").text(message);
         $("#legoCertificateAction").text("Close").off("click").on("click", function() {
-            $("#legoCertificateModal").modal("hide");
+            $("#legoCertificateModal").removeClass("is-visible").attr("aria-hidden", "true");
         });
         if (state === "success") {
             $("#legoCertificateStatus").prepend("✓ ");
@@ -322,7 +347,7 @@
         if (!backgroundColor || backgroundColor === "transparent" || backgroundColor === "rgba(0, 0, 0, 0)") {
             backgroundColor = window.getComputedStyle(document.documentElement).backgroundColor || "Canvas";
         }
-        $("#legoCertificateModal").css({backgroundColor: backgroundColor, color: textColor});
+        $("#legoCertificateModal .lego-certificate-dialog").css({"--lego-modal-bg": backgroundColor, "--lego-modal-fg": textColor});
    }
 
    function openLegoCertificateDialog() {
@@ -340,12 +365,14 @@
                 $("#legoCertificateModal").modal("hide");
             }
         }).prop("disabled", false);
-        $("#legoCertificateModal").modal({
-            closable: false,
-            autofocus: false,
-            observeChanges: true,
-            onVisible: function() { $("#legoCertificateLog").scrollTop($("#legoCertificateLog")[0].scrollHeight); }
-        }).modal("show");
+        // Use a self-contained fixed overlay instead of Semantic UI's modal
+        // plugin: this page is dynamically injected and can live inside clipped
+        // or transformed containers that interfere with plugin positioning.
+        $("#legoCertificateModal").appendTo(document.body).addClass("is-visible").attr("aria-hidden", "false");
+        requestAnimationFrame(function() {
+            var log = document.getElementById("legoCertificateLog");
+            if (log) log.scrollTop = log.scrollHeight;
+        });
    }
 
    async function streamLegoCertificateRequest(params, callback) {
