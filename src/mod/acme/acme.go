@@ -138,14 +138,6 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 
 type acmeLogCallbackKey struct{}
 
-// ObtainCertWithProfileContext obtains a certificate using the lifetime of the
-// caller's context. HTTP callers can therefore cancel the ACME operation by
-// disconnecting or aborting the request.
-func (a *ACMEHandler) ObtainCertWithProfileContext(ctx context.Context, domains []string, certificateName string, email string, caName string, caUrl string, skipTLS bool, useDNS bool, propagationTimeout int, dnsServers string, disableRecursiveNssCheck bool, disableAuthoritativeNssCheck bool, caProfileID string, dnsProfileID string) (bool, error) {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-
 func (a *ACMEHandler) logWithContext(ctx context.Context, message string, err error) {
 	a.Logf(message, err)
 	if callback, ok := ctx.Value(acmeLogCallbackKey{}).(func(string)); ok {
@@ -751,7 +743,7 @@ func (a *ACMEHandler) HandleRenewCertificate(w http.ResponseWriter, r *http.Requ
 		ctx = context.WithValue(ctx, acmeLogCallbackKey{}, func(line string) { writeEvent("log", line) })
 		writeEvent("log", "Starting Lego ACME certificate procedure...")
 	}
-	result, err :=  a.ObtainCertWithProfileContext(r.Context(), cleanedDomains, filename, email, ca, caUrl, skipTLS, dns || dnsProfileID != "", propagationTimeout, dnsServersString, disableRecursiveNssCheck, disableAuthoritativeNssCheck, caProfileID, dnsProfileID)
+	result, err := a.ObtainCertWithProfileContext(ctx, cleanedDomains, filename, email, ca, caUrl, skipTLS, dns || dnsProfileID != "", propagationTimeout, dnsServersString, disableRecursiveNssCheck, disableAuthoritativeNssCheck, caProfileID, dnsProfileID)
 	if err != nil {
 		if streamLogs {
 			if errors.Is(err, context.Canceled) { writeEvent("cancelled", "Certificate request cancelled.") } else if errors.Is(err, context.DeadlineExceeded) { writeEvent("timeout", "The certificate procedure exceeded the 15-minute timeout.") } else { writeEvent("error", err.Error()) }
