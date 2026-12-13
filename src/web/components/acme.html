@@ -421,9 +421,11 @@
     }
 
     window.openDNSChallengeProfileManager = function(profileID) {
-        window.pendingDNSProfileEditID = profileID || "";
+        window.pendingDNSProfileEditID = profileID || "__add__";
         showSideWrapper("snippet/acme.html");
     };
+
+    window.loadDNSChallengeProfileTable = loadDNSChallengeProfileTable;
 
     function deleteManagedDNSChallengeProfile(profileID) {
         if (!confirm("Delete this DNS Challenge Profile?")) { return; }

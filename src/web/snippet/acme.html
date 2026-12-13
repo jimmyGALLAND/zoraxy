@@ -403,6 +403,7 @@
           var selectForCertificate = selectDNSProfileForNewCertificate;
           selectDNSProfileForNewCertificate = false;
           loadDNSChallengeProfiles(savedID, selectForCertificate);
+          if (parent.loadDNSChallengeProfileTable) { parent.loadDNSChallengeProfileTable(); }
           if (parent.initManagedDomainCertificateList) { parent.initManagedDomainCertificateList(); }
           parent.msgbox("DNS Challenge Profile saved");
         },
@@ -1107,10 +1108,9 @@
       loadACMEProfiles();
       var requestedProfileID = parent.pendingDNSProfileEditID || "";
       parent.pendingDNSProfileEditID = "";
-      loadDNSChallengeProfiles(requestedProfileID);
       $.get("dnsnames.json", function(namemap){
         dnsProviderNameMap = namemap;
-        //Load a list of supported DNS provider from backend
+        //Load a list of supported DNS providers before editing a saved profile.
         $("#dnsProviderList").html("");
         $.get("/api/acme/dns/providers", function(providerList){
           providerList.sort();
@@ -1122,10 +1122,16 @@
             $("#dnsProviderList").append(`<div class="item" data-value="${providerid}">${providerName}</div>`);
           });
           $("#dnsProvider").dropdown();
-          $("#dnsProvider").dropdown("clear");
-          $("#dnsCredentialsField").hide();
-          $("#dnsProviderAPIFields").empty();
-          
+          if (requestedProfileID === "__add__") {
+            openDNSChallengeProfileEditor(false);
+          } else if (requestedProfileID) {
+            loadDNSChallengeProfiles(requestedProfileID);
+          } else {
+            $("#dnsProvider").dropdown("clear");
+            $("#dnsCredentialsField").hide();
+            $("#dnsProviderAPIFields").empty();
+            loadDNSChallengeProfiles();
+          }
         });
       });
     }
