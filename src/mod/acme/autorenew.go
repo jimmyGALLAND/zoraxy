@@ -50,11 +50,13 @@ type CertificateAuthority struct {
 // DNSChallengeProfile stores reusable DNS-01 provider settings. Sensitive
 // credentials stay in the database; only non-secret settings are exposed to editors.
 type DNSChallengeProfile struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	Provider       string `json:"provider"`
-	DNSServers     string `json:"dnsCustom,omitempty"`
-	HasCredentials bool   `json:"hasCredentials"`
+	ID                           string `json:"id"`
+	Name                         string `json:"name"`
+	Provider                     string `json:"provider"`
+	DNSServers                   string `json:"dnsCustom,omitempty"`
+	DisableRecursiveNssCheck     bool   `json:"disableRecursiveNssCheck"`
+	DisableAuthoritativeNssCheck bool   `json:"disableAuthoritativeNssCheck"`
+	HasCredentials               bool   `json:"hasCredentials"`
 }
 
 type dnsChallengeProfileView struct {
@@ -983,10 +985,14 @@ func (a *AutoRenewer) renewExpiredDomains(certs []*ExpiredCerts) ([]string, erro
 		authority := a.CertificateAuthorityFor(certName)
 		dnsProfileID := a.RenewerConfig.DNSChallengeAssignments[certName]
 		useDNS := dnsProfileID != "" && dnsProfileID != "http"
+		disableRecursiveNssCheck := certInfo.DisableRecursiveNssCheck
+		disableAuthoritativeNssCheck := certInfo.DisableAuthoritativeNssCheck
 		if profile, ok := a.dnsChallengeProfileByID(dnsProfileID); ok {
 			dnsServers = profile.DNSServers
+			disableRecursiveNssCheck = profile.DisableRecursiveNssCheck
+			disableAuthoritativeNssCheck = profile.DisableAuthoritativeNssCheck
 		}
-		_, err = a.AcmeHandler.ObtainCertWithProfile(expiredCert.Domains, certName, authority.Email, authority.Type, authority.URL, authority.SkipTLS, useDNS, certInfo.PropTimeout, dnsServers, certInfo.DisableRecursiveNssCheck, certInfo.DisableAuthoritativeNssCheck, authority.ID, dnsProfileID)
+		_, err = a.AcmeHandler.ObtainCertWithProfile(expiredCert.Domains, certName, authority.Email, authority.Type, authority.URL, authority.SkipTLS, useDNS, certInfo.PropTimeout, dnsServers, disableRecursiveNssCheck, disableAuthoritativeNssCheck, authority.ID, dnsProfileID)
 		if err != nil {
 			a.Logf("Renew "+fileName+"("+strings.Join(expiredCert.Domains, ",")+") failed", err)
 		} else {
@@ -1153,12 +1159,22 @@ func (a *AutoRenewer) HandleDNSChallengeProfiles(w http.ResponseWriter, r *http.
 		provider, _ := utils.PostPara(r, "provider")
 		credentials, _ := utils.PostPara(r, "credentials")
 		dnsServers, _ := utils.PostPara(r, "dnsCustom")
+		disableRecursiveNssCheck, _ := utils.PostPara(r, "disableRecursiveNssCheck")
+		disableAuthoritativeNssCheck, _ := utils.PostPara(r, "disableAuthoritativeNssCheck")
 		name, provider = strings.TrimSpace(name), strings.TrimSpace(provider)
 		if name == "" || provider == "" {
 			utils.SendErrorResponse(w, "Profile name and DNS provider are required")
 			return
 		}
-		profile := DNSChallengeProfile{ID:id, Name:name, Provider:provider, DNSServers:strings.TrimSpace(dnsServers)}
+		profile := DNSChallengeProfile{
+			ID: id, Name: name, Provider: provider, DNSServers: strings.TrimSpace(dnsServers),
+			DisableRecursiveNssCheck: strings.EqualFold(disableRecursiveNssCheck, "true"),
+			DisableAuthoritativeNssCheck: strings.EqualFold(disableAuthoritativeNssCheck, "true"),
+		}
+		if profile.DisableRecursiveNssCheck && profile.DisableAuthoritativeNssCheck {
+			utils.SendErrorResponse(w, "At least one DNS propagation check must remain enabled")
+			return
+		}
 		previousProvider := ""
 		if id != "" {
 			if oldProfile, ok := a.dnsChallengeProfileByID(id); ok {
