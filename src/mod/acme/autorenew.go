@@ -1202,6 +1202,7 @@ func (a *AutoRenewer) HandleDNSChallengeProfiles(w http.ResponseWriter, r *http.
 				if err := a.AcmeHandler.Database.Read("acme", dnsProfileCredentialsKey(id), &existingJSON); err == nil {
 					var existingValues, incomingValues map[string]interface{}
 					if json.Unmarshal([]byte(existingJSON), &existingValues) == nil && json.Unmarshal([]byte(credentials), &incomingValues) == nil {
+						if incomingValues == nil { incomingValues = make(map[string]interface{}) }
 						for key, oldValue := range existingValues {
 							if !isSensitiveDNSCredentialKey(key) { continue }
 							newValue, exists := incomingValues[key]
