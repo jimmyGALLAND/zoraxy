@@ -376,7 +376,13 @@
             var filename=event.originalEvent.dataTransfer.getData("text/plain")||draggedRenewCertificate;
             var targetSide=this.id==="acmeRenewEnabledList"?"enabled":"disabled";
             var sourceSide=renewDisabledCertificates.indexOf(filename)!==-1?"disabled":"enabled";
-            if (filename && sourceSide!==targetSide) { moveRenewCertificates(sourceSide,targetSide,[filename]); }
+            if (filename && sourceSide!==targetSide) {
+                var source = sourceSide==="disabled" ? renewDisabledCertificates : renewEnabledCertificates;
+                var moving = renewSelectedCertificates[filename]
+                    ? source.filter(function(name){ return !!renewSelectedCertificates[name]; })
+                    : [filename];
+                moveRenewCertificates(sourceSide,targetSide,moving);
+            }
             draggedRenewCertificate="";
         });
         $("#acmeRenewMoveSelectedRight").off("click").on("click",function(){moveSelectedRenewCertificates("disabled","enabled");});
