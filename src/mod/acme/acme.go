@@ -145,6 +145,7 @@ func (a *ACMEHandler) ObtainCertWithProfileContext(ctx context.Context, domains 
 	if ctx == nil {
 		ctx = context.Background()
 	}
+}
 
 func (a *ACMEHandler) logWithContext(ctx context.Context, message string, err error) {
 	a.Logf(message, err)
