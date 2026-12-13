@@ -307,6 +307,7 @@
     var renewSelectedCertificates = {};
     var lastRenewSelection = null;
     var draggedRenewCertificate = "";
+    var acmeEarlyRenewDays = 30;
 
     // Widget initialization
     $("#defaultCA").dropdown();
@@ -387,7 +388,7 @@
         if (record.expireDate && record.expireDate !== "Unknown") {
             var dateParts = record.expireDate.substring(0, 10).split("-");
             var displayDate = dateParts.length === 3 ? dateParts[2] + "/" + dateParts[1] + "/" + dateParts[0] : record.expireDate;
-            var expiryClass = isExpired ? "expired" : (record.remainingDays < 30 ? "soon" : "valid");
+            var expiryClass = isExpired ? "expired" : (record.remainingDays < acmeEarlyRenewDays ? "soon" : "valid");
             var expiry = $("<span class='acme-renew-cert-expiry'>")
                 .addClass("acme-renew-cert-expiry-" + expiryClass)
                 .text("(" + displayDate + ")");
@@ -569,6 +570,16 @@
     }
 
     function initDomainTable() {
+        // Use the active AutoRenewer threshold, not a hard-coded UI value.
+        $.get("/api/acme/autoRenew/earlyRenewDays", function(days) {
+            if (typeof days === "number" && days >= 0) { acmeEarlyRenewDays = days; }
+            loadCertificateSelectorData();
+        }).fail(function() {
+            loadCertificateSelectorData();
+        });
+    }
+
+    function loadCertificateSelectorData() {
         // Fetch expiry dates from the certificate inventory, then merge them
         // with the compact filename-to-domains map used by the selector.
         $.get("/api/cert/list?date=true", function(details) {
