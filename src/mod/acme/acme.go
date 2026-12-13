@@ -18,9 +18,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-acme/lego/v5/acme"
+	"github.com/go-acme/lego/v5/challenge"
 	"github.com/go-acme/lego/v5/certcrypto"
 	"github.com/go-acme/lego/v5/certificate"
 	"github.com/go-acme/lego/v5/challenge/dns01"
@@ -109,8 +111,17 @@ func (a *ACMEHandler) ObtainCert(domains []string, certificateName string, email
 
 // ObtainCertWithProfile obtains a certificate using profile-specific ACME
 // account and EAB state.
-func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName string, email string, caName string, caUrl string, skipTLS bool, useDNS bool, propagationTimeout int, dnsServers string,  disableRecursiveNssCheck bool, disableAuthoritativeNssCheck bool, caProfileID string, dnsProfileID string) (bool, error) {
-	ctx := context.TODO()
+func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName string, email string, caName string, caUrl string, skipTLS bool, useDNS bool, propagationTimeout int, dnsServers string, disableRecursiveNssCheck bool, disableAuthoritativeNssCheck bool, caProfileID string, dnsProfileID string) (bool, error) {
+	return a.ObtainCertWithProfileContext(context.Background(), domains, certificateName, email, caName, caUrl, skipTLS, useDNS, propagationTimeout, dnsServers, disableRecursiveNssCheck, disableAuthoritativeNssCheck, caProfileID, dnsProfileID)
+}
+
+// ObtainCertWithProfileContext obtains a certificate using the lifetime of the
+// caller's context. HTTP callers can therefore cancel the ACME operation by
+// disconnecting or aborting the request.
+func (a *ACMEHandler) ObtainCertWithProfileContext(ctx context.Context, domains []string, certificateName string, email string, caName string, caUrl string, skipTLS bool, useDNS bool, propagationTimeout int, dnsServers string, disableRecursiveNssCheck bool, disableAuthoritativeNssCheck bool, caProfileID string, dnsProfileID string) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 
 	a.Logf("Obtaining certificate for: "+strings.Join(domains, ", "), nil)
 
@@ -232,6 +243,7 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 	}
 
 	// setup how to receive challenge
+	obtainCtx := ctx
 	if useDNS {
 		if !a.Database.TableExists("acme") {
 			a.Database.NewTable("acme")
@@ -267,6 +279,28 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 			return false, err
 		}
 
+		// Lego's DNS propagation loop has its own ProviderTimeout, but its
+		// polling loop does not observe context cancellation directly. Cancel
+		// the operation at the same deadline and make each pre-check return
+		// immediately when the request context is cancelled.
+		dnsCtx, cancelDNS := context.WithCancel(ctx)
+		defer cancelDNS()
+		obtainCtx = dnsCtx
+		var propagationTimer *time.Timer
+		var propagationTimerOnce sync.Once
+		defer func() {
+			if propagationTimer != nil {
+				propagationTimer.Stop()
+			}
+		}()
+
+		propagationTimeoutDuration := dns01.DefaultPropagationTimeout
+		if timeoutProvider, ok := provider.(challenge.ProviderTimeout); ok {
+			if timeout, _ := timeoutProvider.Timeout(); timeout > 0 {
+				propagationTimeoutDuration = timeout
+			}
+		}
+
 		opts := &dns01.Options{}
 
 		if len(dnsNameservers) > 0 && dnsNameservers[0] != "" {
@@ -279,7 +313,17 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 
 		dns01.SetDefaultClient(dns01.NewClient(opts))
 
-		dnsOpts := []dns01.ChallengeOption{}
+		dnsOpts := []dns01.ChallengeOption{
+			dns01.WrapPreCheck(func(checkCtx context.Context, domain, fqdn, value string, check dns01.PreCheckFunc) (bool, error) {
+				propagationTimerOnce.Do(func() {
+					propagationTimer = time.AfterFunc(propagationTimeoutDuration, cancelDNS)
+				})
+				if err := checkCtx.Err(); err != nil {
+					return true, err
+				}
+				return check(checkCtx, fqdn, value)
+			}),
+		}
 		if disableRecursiveNssCheck {
 			dnsOpts = append(dnsOpts, dns01.DisableRecursiveNSsPropagationRequirement())
 		}
@@ -384,7 +428,7 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 		KeyType: certcrypto.RSA2048,
 	}
 
-	certificates, err := client.Certificate.Obtain(ctx, request)
+	certificates, err := client.Certificate.Obtain(obtainCtx, request)
 	if err != nil {
 		a.Logf("Obtain certificate failed", err)
 		return false, err
@@ -633,7 +677,7 @@ func (a *ACMEHandler) HandleRenewCertificate(w http.ResponseWriter, r *http.Requ
 
 	caProfileID, _ := utils.PostPara(r, "caProfile")
 	dnsProfileID, _ := utils.PostPara(r, "dnsProfile")
-	result, err := a.ObtainCertWithProfile(cleanedDomains, filename, email, ca, caUrl, skipTLS, dns || dnsProfileID != "", propagationTimeout, dnsServersString, disableRecursiveNssCheck, disableAuthoritativeNssCheck, caProfileID, dnsProfileID)
+	result, err := a.ObtainCertWithProfileContext(r.Context(), cleanedDomains, filename, email, ca, caUrl, skipTLS, dns || dnsProfileID != "", propagationTimeout, dnsServersString, disableRecursiveNssCheck, disableAuthoritativeNssCheck, caProfileID, dnsProfileID)
 	if err != nil {
 		utils.SendErrorResponse(w, jsonEscape(err.Error()))
 		return
