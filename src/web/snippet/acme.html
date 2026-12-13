@@ -985,84 +985,168 @@
       if (callback) { callback(true); }
     }
 
-    // Obtain certificate from API
+    // Stream Lego output in a dialog attached to the top-level page.
+    var acmeLogDialog = null;
+    var acmeLogController = null;
+    var acmeLogFinished = false;
+
+    function ensureACMELogDialog() {
+      var doc = parent.document;
+      if (doc.getElementById("acmeLiveLogOverlay")) {
+        acmeLogDialog = doc.getElementById("acmeLiveLogOverlay");
+        return acmeLogDialog;
+      }
+      if (!doc.getElementById("acmeLiveLogStyles")) {
+        var style = doc.createElement("style");
+        style.id = "acmeLiveLogStyles";
+        style.textContent = `
+          #acmeLiveLogOverlay { position:fixed; inset:0; z-index:2147483000; display:none; align-items:center; justify-content:center; padding:16px; box-sizing:border-box; background:rgba(0,0,0,.62); }
+          #acmeLiveLogOverlay.visible { display:flex; }
+          #acmeLiveLogDialog { width:min(780px, calc(100vw - 32px)); max-height:calc(100vh - 32px); display:flex; flex-direction:column; overflow:hidden; border-radius:7px; background:var(--theme_bg_primary, #fff); color:var(--text_color, #222); border:1px solid var(--divider_color, rgba(0,0,0,.18)); box-shadow:0 12px 48px rgba(0,0,0,.45); }
+          #acmeLiveLogHeader, #acmeLiveLogBody, #acmeLiveLogFooter { padding:16px 20px; }
+          #acmeLiveLogHeader { font-size:1.15rem; font-weight:600; border-bottom:1px solid var(--divider_color, rgba(0,0,0,.15)); }
+          #acmeLiveLogBody { overflow:auto; }
+          #acmeLiveLogOutput { box-sizing:border-box; height:min(52vh,440px); overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; margin:0; border:1px solid var(--divider_color, rgba(0,0,0,.2)); border-radius:4px; background:rgba(127,127,127,.13); color:inherit; font:12px/1.5 monospace; }
+          #acmeLiveLogFooter { display:flex; justify-content:flex-end; border-top:1px solid var(--divider_color, rgba(0,0,0,.15)); }
+          #acmeLiveLogAction { cursor:pointer; padding:9px 18px; border:1px solid var(--divider_color, #aaa); border-radius:4px; background:transparent; color:inherit; font:inherit; }
+          #acmeLiveLogAction:disabled { opacity:.55; cursor:wait; }
+          body.darkTheme #acmeLiveLogDialog { background:var(--theme_bg_primary, #202124); color:var(--text_color, #eee); }
+        `;
+        doc.head.appendChild(style);
+      }
+      var overlay = doc.createElement("div");
+      overlay.id = "acmeLiveLogOverlay";
+      overlay.setAttribute("role", "dialog");
+      overlay.setAttribute("aria-modal", "true");
+      overlay.setAttribute("aria-labelledby", "acmeLiveLogTitle");
+      overlay.innerHTML = '<div id="acmeLiveLogDialog"><div id="acmeLiveLogHeader">Getting certificate</div><div id="acmeLiveLogBody"><p id="acmeLiveLogStatus">Starting Lego ACME procedure…</p><pre id="acmeLiveLogOutput" role="log" aria-live="polite"></pre></div><div id="acmeLiveLogFooter"><button type="button" id="acmeLiveLogAction">Cancel</button></div></div>';
+      doc.body.appendChild(overlay);
+      acmeLogDialog = overlay;
+      return overlay;
+    }
+
+    function appendACMELog(message) {
+      if (!acmeLogDialog) return;
+      var output = acmeLogDialog.querySelector("#acmeLiveLogOutput");
+      output.textContent += message + "\\n";
+      output.scrollTop = output.scrollHeight;
+    }
+
+    function finishACMELog(state, message, callback) {
+      if (acmeLogFinished) return;
+      acmeLogFinished = true;
+      var status = acmeLogDialog.querySelector("#acmeLiveLogStatus");
+      status.textContent = (state === "success" ? "✓ " : state === "cancelled" ? " " : "⚠ ") + message;
+      var action = acmeLogDialog.querySelector("#acmeLiveLogAction");
+      action.textContent = "Close";
+      action.disabled = false;
+      action.onclick = function() { acmeLogDialog.classList.remove("visible"); };
+      activeCertificateRequest = null;
+      acmeLogController = null;
+      if (state === "success") {
+        parent.msgbox("Certificate obtained successfully");
+        if (parent.initManagedDomainCertificateList) parent.initManagedDomainCertificateList();
+      } else if (state === "cancelled") {
+        parent.msgbox("Certificate request cancelled", false, 6000);
+      } else {
+        parent.msgbox(message, false, 12000);
+      }
+      if (callback) callback(state === "success");
+    }
+
+    async function readACMELiveEvents(response, callback) {
+      if (!response.ok) throw new Error("HTTP " + response.status + " " + response.statusText);
+      var contentType = response.headers.get("content-type") || "";
+      if (contentType.indexOf("text/event-stream") === -1) {
+        var body = await response.text();
+        try { var parsed = JSON.parse(body); throw new Error(parsed.error || parsed.message || body); }
+        catch (error) { if (error instanceof SyntaxError) throw new Error(body || "Unexpected response from ACME server."); throw error; }
+      }
+      if (!response.body || !response.body.getReader) throw new Error("Streaming is not supported by this browser.");
+      var reader = response.body.getReader();
+      var decoder = new TextDecoder();
+      var buffer = "";
+      while (true) {
+        var part = await reader.read();
+        if (part.done) break;
+        buffer += decoder.decode(part.value, {stream:true}).replace(/\r\n/g, "\n");
+        var blocks = buffer.split("\n\n");
+        buffer = blocks.pop();
+        blocks.forEach(function(block) {
+          var eventName = "message", lines = [];
+          block.split("\n").forEach(function(line) {
+            if (line.indexOf("event:") === 0) eventName = line.substring(6).trim();
+            else if (line.indexOf("data:") === 0) lines.push(line.substring(5).trimStart());
+          });
+          var data = lines.join("\n");
+          if (eventName === "log") appendACMELog(data);
+          else if (eventName === "success") { appendACMELog(data); finishACMELog("success", "Certificate retrieved successfully.", callback); }
+          else if (eventName === "cancelled") { appendACMELog(data); finishACMELog("cancelled", "Certificate request cancelled.", callback); }
+          else if (eventName === "timeout") { appendACMELog(data); finishACMELog("timeout", "The procedure timed out.", callback); }
+          else if (eventName === "error") { appendACMELog(data); finishACMELog("error", "Certificate retrieval failed.", callback); }
+        });
+      }
+      if (!acmeLogFinished) finishACMELog("error", "The procedure ended without a final status.", callback);
+    }
+
     function obtainCertificate(callback=undefined) {
       var domains = $("#domainsInput").val();
       var filename = getFilename();
-      if (!filename) {
-        parent.msgbox("Domain to obtain certificate cannot be empty", false);
-        if (callback) { callback(false); }
-        return;
-      }
+      if (!filename) { parent.msgbox("Domain to obtain certificate cannot be empty", false); if (callback) callback(false); return; }
       var selectedCAID = $("#ca").dropdown("get value");
       var selectedCA = caProfiles.find(function(profile){ return profile.id === selectedCAID; });
-      if (!selectedCA) {
-        parent.msgbox("Select a configured ACME profile or create a custom one first.", false, 6000);
-        if (callback) { callback(false); }
-        return;
-      }
+      if (!selectedCA) { parent.msgbox("Select a configured ACME profile or create a custom one first.", false, 6000); if (callback) callback(false); return; }
       var selectedDNSProfileID = $("#dnsProfileManagerSelect").dropdown("get value");
-      if (selectedDNSProfileID === "__add__") {
-        parent.msgbox("Save the DNS Challenge Profile before requesting the certificate.", false, 6000);
-        if (callback) { callback(false); }
-        return;
-      }
+      if (selectedDNSProfileID === "__add__") { parent.msgbox("Save the DNS Challenge Profile before requesting the certificate.", false, 6000); if (callback) callback(false); return; }
       var email = selectedCA.email || $("#caRegisterEmail").val();
-      if (!email) {
-        parent.msgbox("ACME email is not set for " + selectedCA.name, false);
-        if (callback) { callback(false); }
-        return;
-      }
+      if (!email) { parent.msgbox("ACME email is not set for " + selectedCA.name, false); if (callback) callback(false); return; }
       var dnsProfile = selectedDNSProfileID || "";
       var selectedDNSProfile = dnsProfiles.find(function(profile){ return profile.id === dnsProfile; });
       var dns = dnsProfile !== "";
-      var dnsServers = selectedDNSProfile ? (selectedDNSProfile.dnsCustom || "") : "";
-      var disableRecursiveNss = selectedDNSProfile ? selectedDNSProfile.disableRecursiveNssCheck === true : false;
-      var disableAuthoritativeNss = selectedDNSProfile ? selectedDNSProfile.disableAuthoritativeNssCheck === true : false;
-
-      $("#cancelObtainButton").show();
-      activeCertificateRequest = $.ajax({
-        url: "/api/acme/obtainCert",
-        method: "GET",
-        data: {
-          domains: domains,
-          filename: filename,
-          email: email,
-          ca: selectedCA.type,
-          caURL: selectedCA.url || "",
-          caProfile: selectedCA.id,
-          skipTLS: selectedCA.skipTLS === true,
-          dns: dns,
-          dnsProfile: dnsProfile,
-          dnsServers: dnsServers,
-          disable_recursive_nss_check: disableRecursiveNss,
-          disable_authoritative_nss_check: disableAuthoritativeNss
-        },
-        success: function(response) {
-          $("#obtainButton").removeClass("loading").removeClass("disabled");
-          if (response.error) {
-            parent.msgbox(response.error, false, 12000);
-            if (callback) { callback(false); }
-          } else {
-            parent.msgbox("Certificate obtained successfully");
-            parent.initManagedDomainCertificateList();
-            if (callback) { callback(true); }
-          }
-        },
-        error: function(xhr, status) {
-          if (status === "abort") {
-            parent.msgbox("Certificate request cancelled", false, 6000);
-          } else {
-            parent.msgbox("Failed to obtain certificate", false, 6000);
-          }
-          if (callback) { callback(false); }
-        },
-        complete: function() {
-          activeCertificateRequest = null;
-          $("#cancelObtainButton").hide();
-          $("#obtainButton").removeClass("loading").removeClass("disabled");
-        }
+      var params = new URLSearchParams({
+        domains: domains,
+        filename: filename,
+        email: email,
+        ca: selectedCA.type,
+        caURL: selectedCA.url || "",
+        caProfile: selectedCA.id,
+        skipTLS: selectedCA.skipTLS === true ? "true" : "false",
+        dns: dns ? "true" : "false",
+        dnsProfile: dnsProfile,
+        dnsServers: selectedDNSProfile ? (selectedDNSProfile.dnsCustom || "") : "",
+        disable_recursive_nss_check: selectedDNSProfile && selectedDNSProfile.disableRecursiveNssCheck === true ? "true" : "false",
+        disable_authoritative_nss_check: selectedDNSProfile && selectedDNSProfile.disableAuthoritativeNssCheck === true ? "true" : "false"
       });
+
+      var overlay = ensureACMELogDialog();
+      acmeLogFinished = false;
+      overlay.querySelector("#acmeLiveLogOutput").textContent = "";
+      overlay.querySelector("#acmeLiveLogStatus").textContent = "Running Lego ACME procedure…";
+      var action = overlay.querySelector("#acmeLiveLogAction");
+      action.textContent = "Cancel";
+      action.disabled = false;
+      action.onclick = function() {
+        if (!acmeLogFinished && acmeLogController) {
+          appendACMELog("Cancellation requested by user.");
+          overlay.querySelector("#acmeLiveLogStatus").textContent = "Cancelling…";
+          action.disabled = true;
+          acmeLogController.abort();
+        }
+      };
+      overlay.classList.add("visible");
+      appendACMELog("Starting ACME request for: " + domains);
+      acmeLogController = new AbortController();
+      activeCertificateRequest = acmeLogController;
+      fetch("/api/acme/obtainCert?" + params.toString(), {
+        method:"GET",
+        headers:{"Accept":"text/event-stream"},
+        signal:acmeLogController.signal,
+        cache:"no-store"
+      }).then(function(response){ return readACMELiveEvents(response, callback); })
+        .catch(function(error) {
+          if (error.name === "AbortError") finishACMELog("cancelled", "Certificate request cancelled.", callback);
+          else { appendACMELog("Request error: " + error.message); finishACMELog("error", "Certificate retrieval failed: " + error.message, callback); }
+        });
     }
 
     //Check if the entered domain contains multiple domains
