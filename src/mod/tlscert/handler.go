@@ -82,11 +82,16 @@ func (m *Manager) HandleCertDownload(w http.ResponseWriter, r *http.Request) {
 
 // Set the selected certificate as the default / fallback certificate
 func (m *Manager) SetCertAsDefault(w http.ResponseWriter, r *http.Request) {
-	certname, err := utils.PostPara(r, "certname")
-	if err != nil {
+	if err := r.ParseForm(); err != nil {
 		utils.SendErrorResponse(w, "invalid certname given")
 		return
 	}
+	certnameValues, exists := r.Form["certname"]
+	if !exists || len(certnameValues) == 0 {
+		utils.SendErrorResponse(w, "invalid certname given")
+		return
+	}
+	certname := certnameValues[0]
 
 	// An empty certificate name explicitly clears the custom fallback and
 	// restores Zoraxy's built-in default certificate.
