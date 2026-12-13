@@ -149,6 +149,9 @@ func (a *ACMEHandler) logWithContext(ctx context.Context, message string, err er
 
 // ObtainCertWithProfileContext allows a request-scoped logger and cancellation.
 func (a *ACMEHandler) ObtainCertWithProfileContext(ctx context.Context, domains []string, certificateName string, email string, caName string, caUrl string, skipTLS bool, useDNS bool, propagationTimeout int, dnsServers string, disableRecursiveNssCheck bool, disableAuthoritativeNssCheck bool, caProfileID string, dnsProfileID string) (bool, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	// Lego v5 exposes its structured logger as a package default. Serialize
 	// certificate operations so this request can safely capture its live output.
 	legoCertificateOperationMu.Lock()
