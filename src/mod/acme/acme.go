@@ -658,9 +658,9 @@ func (a *ACMEHandler) HandleRenewCertificate(w http.ResponseWriter, r *http.Requ
 	}
 	writeEvent := func(event, message string) {
 		if !streamLogs { return }
-		message = strings.ReplaceAll(message, "\\r", "")
-		for _, line := range strings.Split(message, "\\n") {
-			_, _ = fmt.Fprintf(w, "event: %s\\ndata: %s\\n\\n", event, line)
+		message = strings.ReplaceAll(message, "\r", "")
+		for _, line := range strings.Split(message, "\n") {
+			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, line)
 		}
 		if flusher, ok := w.(http.Flusher); ok { flusher.Flush() }
 	}
