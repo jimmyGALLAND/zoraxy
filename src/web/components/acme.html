@@ -112,6 +112,18 @@
         <button class="ui basic button" onclick="saveCertificateAuthority();"><i class="ui green save icon"></i> Save CA Profile</button>
         <div id="defaultCA" class="ui dropdown" style="display:none"><input type="hidden" name="defaultCA"><div class="menu"></div></div>
     </div>
+    <div class="ui divider"></div>
+    <h3>DNS Challenge Profiles</h3>
+    <p>Manage reusable DNS-01 challenge profiles. Credentials remain encrypted in the configuration store and are never shown here.</p>
+    <div class="ui fluid form" id="dnsChallengeProfileManager">
+        <div style="width:100%; overflow-x:auto;">
+            <table class="ui very compact basic celled table">
+                <thead><tr><th>Profile Name</th><th>DNS Provider</th><th>DNS custom</th><th>Credentials</th><th>Actions</th></tr></thead>
+                <tbody id="acmeDNSProfileTableBody"></tbody>
+            </table>
+        </div>
+        <button class="ui basic button" onclick="window.openDNSChallengeProfileManager();"><i class="green edit icon"></i> Add / Edit DNS Challenge Profiles</button>
+    </div>
     <br>
     <div class="ui divider"></div>
     <h3>Advanced Renew Policy</h3>
@@ -380,9 +392,67 @@
         });
     }
 
+    function loadDNSChallengeProfileTable() {
+        $.get("/api/acme/autoRenew/dnsProfiles", function(data) {
+            var profiles = data.profiles || [];
+            var body = $("#acmeDNSProfileTableBody").empty();
+            profiles.forEach(function(profile) {
+                var row = $("<tr>");
+                row.append($("<td>").text(profile.name));
+                row.append($("<td>").text(profile.provider));
+                row.append($("<td>").text(profile.dnsCustom || "Default"));
+                row.append($("<td>").text(profile.hasCredentials ? "Stored" : "Not configured"));
+                var actions = $("<td>");
+                actions.append($("<button type='button' class='ui mini basic icon button' title='Edit DNS profile'>")
+                    .append("<i class='edit icon'></i>")
+                    .on("click", function(){ window.openDNSChallengeProfileManager(profile.id); }));
+                actions.append($("<button type='button' class='ui mini red basic icon button' title='Delete DNS profile'>")
+                    .append("<i class='trash icon'></i>")
+                    .on("click", function(){ deleteManagedDNSChallengeProfile(profile.id); }));
+                row.append(actions);
+                body.append(row);
+            });
+            if (!profiles.length) {
+                body.append("<tr><td colspan='5'>No DNS Challenge Profile configured</td></tr>");
+            }
+        }).fail(function() {
+            $("#acmeDNSProfileTableBody").html("<tr><td colspan='5'>Failed to load DNS Challenge Profiles</td></tr>");
+        });
+    }
+
+    window.openDNSChallengeProfileManager = function(profileID) {
+        window.pendingDNSProfileEditID = profileID || "__add__";
+        showSideWrapper("snippet/acme.html");
+    };
+
+    window.loadDNSChallengeProfileTable = loadDNSChallengeProfileTable;
+
+    function deleteManagedDNSChallengeProfile(profileID) {
+        if (!confirm("Delete this DNS Challenge Profile?")) { return; }
+        $.cjax({
+            url: "/api/acme/autoRenew/dnsProfiles",
+            method: "POST",
+            data: { action: "delete", id: profileID },
+            success: function(response) {
+                if (response.error !== undefined) {
+                    msgbox(response.error, false, 7000);
+                    return;
+                }
+                loadDNSChallengeProfileTable();
+                if (typeof window.initManagedDomainCertificateList === "function") {
+                    window.initManagedDomainCertificateList();
+                }
+            },
+            error: function() {
+                msgbox("Failed to delete DNS Challenge Profile", false, 6000);
+            }
+        });
+    }
+
     // Main initialization
     function initAcmeStatus(){
         initToggleState();
+        loadDNSChallengeProfileTable();
         loadCertificateAuthorities(function(){
             initDomainFileList();
         });

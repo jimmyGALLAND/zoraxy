@@ -406,11 +406,11 @@
                             <div class="ui compact selection dropdown certificate-profile-dropdown certificate-dns-dropdown">
                                 <input type="hidden" value="${escapeCertificateHTML(selectedDNSProfileID)}">
                                 <i class="dropdown icon"></i>
-                                <div class="text">${escapeCertificateHTML(selectedDNSProfile ? selectedDNSProfile.name : "HTTP Challenge")}</div>
+                                <div class="text">${escapeCertificateHTML(selectedDNSProfile ? selectedDNSProfile.name + " (" + selectedDNSProfile.provider + ")" : "HTTP Challenge")}</div>
                                 <div class="menu">
                                     <div class="item" data-value="">HTTP Challenge</div>
                                     ${(certificateDNSConfig.profiles || []).map(profile =>
-                                        '<div class="item" data-value="' + escapeCertificateHTML(profile.id) + '">' + escapeCertificateHTML(profile.name) + '</div>'
+                                        '<div class="item" data-value="' + escapeCertificateHTML(profile.id) + '">' + escapeCertificateHTML(profile.name + " (" + profile.provider + ")") + '</div>'
                                     ).join("")}
                                 </div>
                             </div>
