@@ -232,6 +232,9 @@
           <div class="menu" id="dnsProfileManagerList"></div>
         </div>
       </div>
+      <div class="field">
+        <button type="button" class="ui basic mini button" id="editDNSProfileSelected" onclick="editSelectedDNSChallengeProfile();" style="display:none;"><i class="edit icon"></i> Edit selected DNS Challenge Profile</button>
+      </div>
       <div class="field dnsChallengeOptions" style="display:none;">
         <div class="ui checkbox">
           <input type="checkbox" id="disableRecursiveNssCheckbox">
@@ -359,8 +362,10 @@
         suppressDNSProfileManagerChange = false;
         $(".dnsChallengeOptions").toggle(selectedProfileID !== "");
         if (selectedProfileID) {
+          $("#editDNSProfileSelected").hide();
           editDNSChallengeProfile(selectedProfileID);
         } else if (!selectedID) {
+          $("#editDNSProfileSelected").hide();
           $("#dnsProfileEditor").hide();
         }
       });
@@ -403,12 +408,20 @@
       $("#dnsProviderAPIFields").empty();
       selectDNSProfileForNewCertificate = false;
       dnsCredentialFormDirty = false;
+      var selectedProfileID = $("#dnsProfileManagerSelect").dropdown("get value");
+      $("#editDNSProfileSelected").toggle(!!selectedProfileID && selectedProfileID !== "__add__");
+    }
+
+    function editSelectedDNSChallengeProfile() {
+      var selectedProfileID = $("#dnsProfileManagerSelect").dropdown("get value");
+      if (selectedProfileID && selectedProfileID !== "__add__") { editDNSChallengeProfile(selectedProfileID); }
     }
 
     function editDNSChallengeProfile(id) {
       var profile = dnsProfiles.find(function(item){ return item.id === id; });
       if (!profile) { return; }
       selectDNSProfileForNewCertificate = false;
+      $("#editDNSProfileSelected").hide();
       editingDNSProfileID = profile.id;
       suppressDNSProfileManagerChange = true;
       $("#dnsProfileManagerSelect").dropdown("set selected", profile.id);
@@ -464,6 +477,7 @@
           if (response.error) { parent.msgbox(response.error, false, 7000); return; }
           editingDNSProfileID = "";
           $("#dnsProfileEditor").hide();
+          $("#editDNSProfileSelected").hide();
           suppressDNSProfileManagerChange = true;
           $("#dnsProfileManagerSelect").dropdown("set selected", "");
           suppressDNSProfileManagerChange = false;
