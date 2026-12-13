@@ -243,6 +243,7 @@ func (a *ACMEHandler) ObtainCertWithProfileContext(ctx context.Context, domains 
 	}
 
 	// setup how to receive challenge
+	obtainCtx := ctx
 	if useDNS {
 		if !a.Database.TableExists("acme") {
 			a.Database.NewTable("acme")
@@ -284,7 +285,7 @@ func (a *ACMEHandler) ObtainCertWithProfileContext(ctx context.Context, domains 
 		// immediately when the request context is cancelled.
 		dnsCtx, cancelDNS := context.WithCancel(ctx)
 		defer cancelDNS()
-		obtainCtx := dnsCtx
+		obtainCtx = dnsCtx
 		var propagationTimer *time.Timer
 		defer func() {
 			if propagationTimer != nil {
