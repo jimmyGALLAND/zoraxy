@@ -68,19 +68,27 @@
         white-space: nowrap;
     }
     #acme .acme-renew-cert-item .acme-renew-cert-expiry {
+        display: inline-flex;
         flex: 0 0 auto;
-        font-size: 0.88em;
-        font-weight: 600;
+        align-items: center;
+        padding: 0.32em 0.55em;
+        border-radius: 999px;
+        font-size: 0.78em;
+        font-weight: 700;
+        line-height: 1;
         white-space: nowrap;
     }
     #acme .acme-renew-cert-item .acme-renew-cert-expiry-valid {
-        color: #268bd2 !important;
+        color: #1769aa !important;
+        background: rgba(38,139,210,.16) !important;
     }
     #acme .acme-renew-cert-item .acme-renew-cert-expiry-soon {
-        color: #e58a16 !important;
+        color: #995500 !important;
+        background: rgba(229,138,22,.20) !important;
     }
     #acme .acme-renew-cert-item .acme-renew-cert-expiry-expired {
-        color: #e53935 !important;
+        color: #b71c1c !important;
+        background: rgba(229,57,53,.16) !important;
     }
     /* Keep expiration status legible even when the certificate item is selected. */
     #acme .acme-renew-cert-item.selected .acme-renew-cert-expiry-valid { color: #268bd2 !important; }
@@ -391,7 +399,7 @@
             var expiryClass = isExpired ? "expired" : (record.remainingDays < acmeEarlyRenewDays ? "soon" : "valid");
             var expiry = $("<span class='acme-renew-cert-expiry'>")
                 .addClass("acme-renew-cert-expiry-" + expiryClass)
-                .text("(" + displayDate + ")");
+                .text(displayDate);
             item.append(expiry);
         }
 
