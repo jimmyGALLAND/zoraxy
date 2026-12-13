@@ -275,7 +275,7 @@
         <div class="field" id="dnsCredentialsField" style="display:none;">
           <label>DNS Credentials</label>
           <div id="dnsProviderAPIFields"></div>
-          <small>Credentials are never displayed after saving. Leave the fields empty when editing to keep the current credentials.</small>
+          <small>Secret values are never displayed. Other saved settings remain visible. Leave secret fields empty to keep their saved values.</small>
         </div>
         <div class="field">
           <label>DNS custom (optional nameservers)</label>
@@ -443,7 +443,7 @@
       renderDNSProviderCredentials(profile.provider, editingDNSProfileHasCredentials, profile.publicCredentials || {});
       var manager = document.getElementById("dnsProfileManager");
       if (manager) { manager.scrollIntoView({ behavior: "smooth", block: "start" }); }
-      parent.msgbox("Credentials are not displayed. Leave the generated fields empty to keep the saved credentials, or enter new values to replace them.", true, 7000);
+      parent.msgbox("Secret values are never displayed. Other saved settings remain visible. Leave secret fields empty to keep their saved values, or enter new values to replace them.", true, 7000);
     }
 
     function saveDNSChallengeProfile() {
@@ -494,8 +494,8 @@
     function openCustomCAProfileEditor() {
       editingCAProfileID = "";
       $("#managedCAProfileName, #managedCAProfileEmail, #managedCAProfileURL, #managedCAProfileKID, #managedCAProfileHMAC").val("");
-      $("#managedCAProfileSkipTLS").prop("checked", false);
-      $("#managedCAProfileDefault").prop("checked", false);
+      $("#managedCAProfileSkipTLSCheckbox").checkbox("set unchecked");
+      $("#managedCAProfileDefaultCheckbox").checkbox("set unchecked");
       $("#caProfileEditor").show();
       $("#deleteCustomCAProfile").hide();
       suppressCAProfileManagerChange = true;
@@ -508,8 +508,8 @@
     function resetCustomCAProfileEditor() {
       editingCAProfileID = "";
       $("#managedCAProfileName, #managedCAProfileEmail, #managedCAProfileURL, #managedCAProfileKID, #managedCAProfileHMAC").val("");
-      $("#managedCAProfileSkipTLS").prop("checked", false);
-      $("#managedCAProfileDefault").prop("checked", false);
+      $("#managedCAProfileSkipTLSCheckbox").checkbox("set unchecked");
+      $("#managedCAProfileDefaultCheckbox").checkbox("set unchecked");
       $("#caProfileEditor").hide();
       $("#deleteCustomCAProfile").hide();
       suppressCAProfileManagerChange = true;
@@ -525,8 +525,8 @@
       $("#managedCAProfileEmail").val(profile.email || "");
       $("#managedCAProfileURL").val(profile.url || "");
       $("#managedCAProfileKID, #managedCAProfileHMAC").val("");
-      $("#managedCAProfileSkipTLS").prop("checked", profile.skipTLS === true);
-      $("#managedCAProfileDefault").prop("checked", profile.id === window.defaultCertificateAuthority);
+      $("#managedCAProfileSkipTLSCheckbox").checkbox(profile.skipTLS === true ? "set checked" : "set unchecked");
+      $("#managedCAProfileDefaultCheckbox").checkbox(profile.id === window.defaultCertificateAuthority ? "set checked" : "set unchecked");
       $("#caProfileEditor").show();
       $("#deleteCustomCAProfile").show();
       parent.msgbox("EAB credentials are never displayed. Leave both fields empty to keep the saved credentials, or enter both to replace them.", true, 7000);
