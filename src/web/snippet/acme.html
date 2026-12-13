@@ -378,6 +378,7 @@
       editingDNSProfileHasCredentials = false;
       editingDNSProfilePublicCredentials = {};
       $("#dnsProfileName, #dnsInput").val("");
+      $("#editDNSProfileSelected").hide();
       $("#dnsProfileEditor").show();
       $("#dnsProvider").dropdown("clear");
       $("#dnsCredentialsField").hide();
@@ -622,6 +623,7 @@
       } else {
         selectDNSProfileForNewCertificate = false;
         $(".dnsChallengeOptions").hide();
+        $("#editDNSProfileSelected").hide();
         $("#dnsProfileEditor").hide();
       }
     }});
