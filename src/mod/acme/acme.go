@@ -109,10 +109,25 @@ func (a *ACMEHandler) ObtainCert(domains []string, certificateName string, email
 
 // ObtainCertWithProfile obtains a certificate using profile-specific ACME
 // account and EAB state.
-func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName string, email string, caName string, caUrl string, skipTLS bool, useDNS bool, propagationTimeout int, dnsServers string,  disableRecursiveNssCheck bool, disableAuthoritativeNssCheck bool, caProfileID string, dnsProfileID string) (bool, error) {
-	ctx := context.TODO()
+func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName string, email string, caName string, caUrl string, skipTLS bool, useDNS bool, propagationTimeout int, dnsServers string, disableRecursiveNssCheck bool, disableAuthoritativeNssCheck bool, caProfileID string, dnsProfileID string) (bool, error) {
+	return a.ObtainCertWithProfileContext(context.Background(), domains, certificateName, email, caName, caUrl, skipTLS, useDNS, propagationTimeout, dnsServers, disableRecursiveNssCheck, disableAuthoritativeNssCheck, caProfileID, dnsProfileID)
+}
 
-	a.Logf("Obtaining certificate for: "+strings.Join(domains, ", "), nil)
+type acmeLogCallbackKey struct{}
+
+func (a *ACMEHandler) logWithContext(ctx context.Context, message string, err error) {
+	a.Logf(message, err)
+	if callback, ok := ctx.Value(acmeLogCallbackKey{}).(func(string)); ok {
+		line := message
+		if err != nil { line += ": " + err.Error() }
+		callback(line)
+	}
+}
+
+// ObtainCertWithProfileContext allows a request-scoped logger and cancellation.
+func (a *ACMEHandler) ObtainCertWithProfileContext(ctx context.Context, domains []string, certificateName string, email string, caName string, caUrl string, skipTLS bool, useDNS bool, propagationTimeout int, dnsServers string, disableRecursiveNssCheck bool, disableAuthoritativeNssCheck bool, caProfileID string, dnsProfileID string) (bool, error) {
+
+	a.logWithContext(ctx, "Obtaining certificate for: "+strings.Join(domains, ", "), nil)
 
 	// Resolve the CA directory URL before creating an account or config,
 	// so we can check for an existing account before generating a new key.
@@ -124,19 +139,19 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 
 	// setup the custom ACME url endpoint.
 	if caName == "custom" {
-		a.Logf("Using Custom ACME "+caUrl+" for CA Directory URL", nil)
+		a.logWithContext(ctx, "Using Custom ACME "+caUrl+" for CA Directory URL", nil)
 	} else if caUrl == "" {
 		// if not custom ACME url, load it from ca.json
 		caLinkOverwrite, err := loadCAApiServerFromName(caName, a.TestMode)
 		if err == nil {
 			caUrl = caLinkOverwrite
-			a.Logf("Using "+caLinkOverwrite+" for CA Directory URL", nil)
+			a.logWithContext(ctx, "Using "+caLinkOverwrite+" for CA Directory URL", nil)
 		} else {
 			caUrl, _ = loadCAApiServerFromName("Let's Encrypt", a.TestMode)
-			a.Logf("Using Default ACME "+caUrl+" for CA Directory URL", nil)
+			a.logWithContext(ctx, "Using Default ACME "+caUrl+" for CA Directory URL", nil)
 		}
 	} else {
-		a.Logf("Using "+caUrl+" for CA Directory URL", nil)
+		a.logWithContext(ctx, "Using "+caUrl+" for CA Directory URL", nil)
 	}
 
 	// Reuse a previously registered ACME account for this CA if one is stored
@@ -151,12 +166,12 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 			Registration: loadedReg,
 		}
 		accountLoaded = true
-		a.Logf("Reusing existing ACME account for "+caUrl, nil)
+		a.logWithContext(ctx, "Reusing existing ACME account for "+caUrl, nil)
 	} else {
 		// generate private key
 		privateKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 		if err != nil {
-			a.Logf("Private key generation failed", err)
+			a.logWithContext(ctx, "Private key generation failed", err)
 			return false, err
 		}
 		// create a admin user for our new generation
@@ -173,7 +188,7 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 	// skip TLS verify if need
 	// Ref: https://github.com/go-acme/lego/blob/6af2c756ac73a9cb401621afca722d0f4112b1b8/lego/client_config.go#L74
 	if skipTLS {
-		a.Logf("Ignoring TLS/SSL Verification Error for ACME Server", nil)
+		a.logWithContext(ctx, "Ignoring TLS/SSL Verification Error for ACME Server", nil)
 		config.HTTPClient.Transport = &http.Transport{
 			Proxy: http.ProxyFromEnvironment,
 			DialContext: (&net.Dialer{
@@ -190,7 +205,7 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 
 	client, err := lego.NewClient(config)
 	if err != nil {
-		a.Logf("Failed to spawn new ACME client from current config", err)
+		a.logWithContext(ctx, "Failed to spawn new ACME client from current config", err)
 		return false, err
 	}
 
@@ -221,7 +236,7 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 	// Ensure at least one NSs propagation check is enabled
 	// When disabling authoritative NSs check, recursive NSs check must stay enabled
 	if disableAuthoritativeNssCheck && disableRecursiveNssCheck {
-		a.Logf("DisableAuthoritativeNssCheck requires recursive NSs check to be enabled; forcing DisableRecursiveNssCheck = false", nil)
+		a.logWithContext(ctx, "DisableAuthoritativeNssCheck requires recursive NSs check to be enabled; forcing DisableRecursiveNssCheck = false", nil)
 		disableRecursiveNssCheck = false
 	}
 
@@ -250,27 +265,27 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 		}
 		err := a.Database.Read("acme", credentialKey, &dnsCredentials)
 		if err != nil {
-			a.Logf("Read DNS credential failed", err)
+			a.logWithContext(ctx, "Read DNS credential failed", err)
 			return false, err
 		}
 
 		var dnsProvider string
 		err = a.Database.Read("acme", providerKey, &dnsProvider)
 		if err != nil {
-			a.Logf("Read DNS Provider failed", err)
+			a.logWithContext(ctx, "Read DNS Provider failed", err)
 			return false, err
 		}
 
 		provider, err := GetDnsChallengeProviderByName(dnsProvider, dnsCredentials, propagationTimeout)
 		if err != nil {
-			a.Logf("Unable to resolve DNS challenge provider", err)
+			a.logWithContext(ctx, "Unable to resolve DNS challenge provider", err)
 			return false, err
 		}
 
 		opts := &dns01.Options{}
 
 		if len(dnsNameservers) > 0 && dnsNameservers[0] != "" {
-			a.Logf("Using DNS servers: "+strings.Join(dnsNameservers, ", "), nil)
+			a.logWithContext(ctx, "Using DNS servers: "+strings.Join(dnsNameservers, ", "), nil)
 			opts.RecursiveNameservers = dnsNameservers
 		} else {
 			// Use default DNS-01 nameservers if dnsServers is empty
@@ -288,13 +303,13 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 		}
 		err = client.Challenge.SetDNS01Provider(provider, dnsOpts...)
 		if err != nil {
-			a.Logf("Failed to resolve DNS01 Provider", err)
+			a.logWithContext(ctx, "Failed to resolve DNS01 Provider", err)
 			return false, err
 		}
 	} else {
 		err = client.Challenge.SetHTTP01Provider(http01.NewProviderServer("", a.Port))
 		if err != nil {
-			a.Logf("Failed to resolve HTTP01 Provider", err)
+			a.logWithContext(ctx, "Failed to resolve HTTP01 Provider", err)
 			return false, err
 		}
 	}
@@ -314,7 +329,7 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 	if accountLoaded {
 		reg = adminUser.Registration
 	} else if client.GetServerMetadata().ExternalAccountRequired {
-		a.Logf("External Account Required for this ACME Provider", nil)
+		a.logWithContext(ctx, "External Account Required for this ACME Provider", nil)
 		// IF KID and HmacEncoded is overidden
 
 		if !a.Database.TableExists("acme") {
@@ -335,17 +350,17 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 		var hmacEncoded string
 		err := a.Database.Read("acme", eabKeyPrefix+"_kid", &kid)
 		if err != nil {
-			a.Logf("Failed to read kid from database", err)
+			a.logWithContext(ctx, "Failed to read kid from database", err)
 			return false, err
 		}
 
 		err = a.Database.Read("acme", eabKeyPrefix+"_hmacEncoded", &hmacEncoded)
 		if err != nil {
-			a.Logf("Failed to read HMAC from database", err)
+			a.logWithContext(ctx, "Failed to read HMAC from database", err)
 			return false, err
 		}
 
-		a.Logf("EAB Credential retrieved: "+kid+" / "+hmacEncoded, nil)
+		a.logWithContext(ctx, "EAB Credential retrieved: "+kid+" / "+hmacEncoded, nil)
 		if kid != "" && hmacEncoded != "" {
 			reg, err = client.Registration.RegisterWithExternalAccountBinding(ctx, registration.RegisterEABOptions{
 				TermsOfServiceAgreed: true,
@@ -354,14 +369,14 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 			})
 		}
 		if err != nil {
-			a.Logf("Register with external account binder failed", err)
+			a.logWithContext(ctx, "Register with external account binder failed", err)
 			return false, err
 		}
 		// return false, errors.New("External Account Required for this ACME Provider.")
 	} else {
 		reg, err = client.Registration.Register(ctx, registration.RegisterOptions{TermsOfServiceAgreed: true})
 		if err != nil {
-			a.Logf("Unable to register client", err)
+			a.logWithContext(ctx, "Unable to register client", err)
 			return false, err
 		}
 	}
@@ -371,9 +386,9 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 	// renewals reuse it instead of registering a brand new account each time.
 	if !accountLoaded && reg != nil {
 		if serr := a.saveACMEAccount(config.CADirURL, &adminUser, caProfileID); serr != nil {
-			a.Logf("Failed to persist ACME account (may hit account create limits, try a different IP)", serr)
+			a.logWithContext(ctx, "Failed to persist ACME account (may hit account create limits, try a different IP)", serr)
 		} else {
-			a.Logf("Persisted ACME account for reuse on "+config.CADirURL, nil)
+			a.logWithContext(ctx, "Persisted ACME account for reuse on "+config.CADirURL, nil)
 		}
 	}
 
@@ -386,7 +401,7 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 
 	certificates, err := client.Certificate.Obtain(ctx, request)
 	if err != nil {
-		a.Logf("Obtain certificate failed", err)
+		a.logWithContext(ctx, "Obtain certificate failed", err)
 		return false, err
 	}
 
@@ -394,12 +409,12 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 	// private key, and a certificate URL.
 	err = a.writeFileWithMode("./conf/certs/"+certificateName+".pem", certificates.Certificate, a.PublicFileMode)
 	if err != nil {
-		a.Logf("Failed to write public key to disk", err)
+		a.logWithContext(ctx, "Failed to write public key to disk", err)
 		return false, err
 	}
 	err = a.writeFileWithMode("./conf/certs/"+certificateName+".key", certificates.PrivateKey, a.KeyFileMode)
 	if err != nil {
-		a.Logf("Failed to write private key to disk", err)
+		a.logWithContext(ctx, "Failed to write private key to disk", err)
 		return false, err
 	}
 
@@ -417,13 +432,13 @@ func (a *ACMEHandler) ObtainCertWithProfile(domains []string, certificateName st
 
 	certInfoBytes, err := json.Marshal(certInfo)
 	if err != nil {
-		a.Logf("Marshal certificate renew config failed", err)
+		a.logWithContext(ctx, "Marshal certificate renew config failed", err)
 		return false, err
 	}
 
 	err = a.writeFileWithMode("./conf/certs/"+certificateName+".json", certInfoBytes, a.PublicFileMode)
 	if err != nil {
-		a.Logf("Failed to write certificate renew config to file", err)
+		a.logWithContext(ctx, "Failed to write certificate renew config to file", err)
 		return false, err
 	}
 
