@@ -20,7 +20,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync"
 	"time"
 
 	"github.com/go-acme/lego/v5/acme"
