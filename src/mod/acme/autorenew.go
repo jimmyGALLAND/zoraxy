@@ -1159,7 +1159,11 @@ func (a *AutoRenewer) HandleDNSChallengeProfiles(w http.ResponseWriter, r *http.
 			return
 		}
 		profile := DNSChallengeProfile{ID:id, Name:name, Provider:provider, DNSServers:strings.TrimSpace(dnsServers)}
+		previousProvider := ""
 		if id != "" {
+			if oldProfile, ok := a.dnsChallengeProfileByID(id); ok {
+				previousProvider = oldProfile.Provider
+			}
 			if oldProfile, ok := a.dnsChallengeProfileByID(id); ok && oldProfile.Provider != provider && credentials == "" {
 				utils.SendErrorResponse(w, "New DNS credentials are required when changing the provider")
 				return
@@ -1192,7 +1196,7 @@ func (a *AutoRenewer) HandleDNSChallengeProfiles(w http.ResponseWriter, r *http.
 		if credentials != "" {
 			// When editing a profile, blank secret fields mean "keep the stored value".
 			// Merge them server-side so updating a public setting cannot erase a secret.
-			if oldProfile, ok := a.dnsChallengeProfileByID(id); ok && oldProfile.Provider == provider &&
+			if previousProvider == provider &&
 				a.AcmeHandler.Database.KeyExists("acme", dnsProfileCredentialsKey(id)) {
 				var existingJSON string
 				if err := a.AcmeHandler.Database.Read("acme", dnsProfileCredentialsKey(id), &existingJSON); err == nil {
