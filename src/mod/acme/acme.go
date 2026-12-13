@@ -287,6 +287,7 @@ func (a *ACMEHandler) ObtainCertWithProfileContext(ctx context.Context, domains 
 		defer cancelDNS()
 		obtainCtx = dnsCtx
 		var propagationTimer *time.Timer
+		var propagationTimerOnce sync.Once
 		defer func() {
 			if propagationTimer != nil {
 				propagationTimer.Stop()
@@ -314,9 +315,9 @@ func (a *ACMEHandler) ObtainCertWithProfileContext(ctx context.Context, domains 
 
 		dnsOpts := []dns01.ChallengeOption{
 			dns01.WrapPreCheck(func(checkCtx context.Context, domain, fqdn, value string, check dns01.PreCheckFunc) (bool, error) {
-				if propagationTimer == nil {
+				propagationTimerOnce.Do(func() {
 					propagationTimer = time.AfterFunc(propagationTimeoutDuration, cancelDNS)
-				}
+				})
 				if err := checkCtx.Err(); err != nil {
 					return true, err
 				}
