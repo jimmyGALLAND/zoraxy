@@ -105,7 +105,6 @@
                     <th>Last Update</th>
                     <th>Expire At</th>
                     <th>Certificate Authority</th>
-                    <th>Fallback</th>
                     <th>DNS Challenge</th>
                     <th class="no-sort" tourstep="defaultCertificate">Actions</th>
                 </tr></thead>
@@ -115,12 +114,17 @@
             </table>
         </div>
         <br>
-        <button class="ui basic button" onclick="initManagedDomainCertificateList();"><i class="green refresh icon"></i> Refresh List</button>
-        <br>
-        <div class="ui blue message">
-            <h4>What is a Fallback Certificate?</h4>
-            <p>A fallback certificate is used when the reverse proxy cannot find a matching certificate for the requested server name. If you are using CloudFlare full strict mode, you can also upload the CloudFlare certificate as fallback certificate.</p>
+        <div class="ui divider"></div>
+        <div class="ui form">
+            <div class="field">
+                <label for="fallbackCertificateSelect">Fallback certificate</label>
+                <select class="ui fluid search selection dropdown" id="fallbackCertificateSelect">
+                    <option value="">Zoraxy default certificate</option>
+                </select>
+                <small>Choose a certificate to use when no certificate matches the requested domain. Select “Zoraxy default certificate” to restore the built-in default certificate.</small>
+            </div>
         </div>
+        <button class="ui basic button" onclick="initManagedDomainCertificateList();"><i class="green refresh icon"></i> Refresh List</button>
     </div>
 </div>
 <script>
@@ -160,6 +164,8 @@
         reader.readAsText(file);
     }
 
+    var fallbackDropdownUpdating = false;
+
     function setSelectedCertAsFallbackCertificate(certDomain){
         $.cjax({
             url: '/api/cert/setDefault',
@@ -168,16 +174,37 @@
             success: function(data) {
                 if (data.error !== undefined) {
                     msgbox(data.error, false, 5000);
+                    initManagedDomainCertificateList();
                 } else {
-                    msgbox('Fallback certificate set successfully!');
+                    msgbox(certDomain ? 'Fallback certificate updated.' : 'Zoraxy default certificate restored.');
                     initManagedDomainCertificateList();
                     initDefaultKeypairCheck();
                 }
             },
-            error: function(xhr) {
-                msgbox('Failed to set fallback certificate', false, 5000);
+            error: function() {
+                msgbox('Failed to update fallback certificate', false, 5000);
+                initManagedDomainCertificateList();
             }
         });
+    }
+
+    function renderFallbackCertificateSelector(certificates) {
+        var selector = $("#fallbackCertificateSelect");
+        var selectedFilename = "";
+        var selected = certificates.find(function(entry){ return entry.IsFallback; });
+        if (selected) { selectedFilename = selected.Filename; }
+
+        selector.empty().append($("<option>").val("").text("Zoraxy default certificate"));
+        certificates.forEach(function(entry) {
+            var domains = [entry.Domain].concat(entry.AliasDomains || []).filter(Boolean);
+            var label = domains.join(" · ") || entry.Filename;
+            selector.append($("<option>").val(entry.Filename).text(label));
+        });
+
+        fallbackDropdownUpdating = true;
+        selector.dropdown("refresh");
+        selector.dropdown("set selected", selectedFilename);
+        fallbackDropdownUpdating = false;
     }
 
     //Renew certificate by button press
@@ -401,7 +428,6 @@
                                 </div>
                             </div>
                         </td>
-                        <td>${entry.IsFallback ? "<i class='green check icon'></i>" : ""}</td>
                         <td>
                             <div class="ui compact selection dropdown certificate-profile-dropdown certificate-dns-dropdown">
                                 <input type="hidden" value="${escapeCertificateHTML(selectedDNSProfileID)}">
@@ -416,11 +442,6 @@
                             </div>
                         </td>
                         <td>
-                            <button title="Set as Default / Fallback Certificate"
-                                class="ui mini basic button ${entry.IsFallback ? "disabled" : ""}"
-                                onclick="setSelectedCertAsFallbackCertificate('${entry.Filename}');">
-                                <i class="ui blue home icon"></i> Set Fallback
-                            </button>
                             <button title="Renew Certificate"
                                 class="ui mini basic icon button renewButton"
                                 onclick="renewCertificate('${entry.Domain}', '${entry.Filename}', '${entry.UseDNS}', this);">
@@ -444,11 +465,12 @@
 
                 if (data.length == 0) {
                     $("#certifiedDomainList").append(`<tr>
-                        <td colspan="8">
+                        <td colspan="7">
                             <i class="ui times red circle icon"></i> No valid keypairs found
                         </td>
                     </tr>`);
                 }
+                renderFallbackCertificateSelector(data);
             }
         });
     }
@@ -499,6 +521,14 @@
             }
         });
     }
+
+    $("#fallbackCertificateSelect").dropdown({
+        onChange: function(value) {
+            if (!fallbackDropdownUpdating) {
+                setSelectedCertAsFallbackCertificate(value);
+            }
+        }
+    });
 
     initManagedDomainCertificateList();
 
