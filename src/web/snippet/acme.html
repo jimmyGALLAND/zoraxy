@@ -296,6 +296,7 @@
     let suppressDNSProviderChange = false;
     let editingDNSProfileProvider = "";
     let editingDNSProfileHasCredentials = false;
+    let editingDNSProfilePublicCredentials = {};
     let suppressDNSProfileManagerChange = false;
     let selectDNSProfileForNewCertificate = false;
     let suppressCAProfileManagerChange = false;
@@ -370,6 +371,7 @@
       editingDNSProfileID = "";
       editingDNSProfileProvider = "";
       editingDNSProfileHasCredentials = false;
+      editingDNSProfilePublicCredentials = {};
       $("#dnsProfileName, #dnsInput").val("");
       $("#dnsProfileEditor").show();
       $("#dnsProvider").dropdown("clear");
@@ -387,6 +389,7 @@
       editingDNSProfileID = "";
       editingDNSProfileProvider = "";
       editingDNSProfileHasCredentials = false;
+      editingDNSProfilePublicCredentials = {};
       $("#dnsProfileName, #dnsInput").val("");
       $("#dnsProfileEditor").hide();
       if ($("#dnsProfileManagerSelect").dropdown("get value") === "__add__") {
@@ -415,6 +418,7 @@
       $("#dnsInput").val(profile.dnsCustom || "");
       editingDNSProfileProvider = profile.provider;
       editingDNSProfileHasCredentials = profile.hasCredentials === true;
+      editingDNSProfilePublicCredentials = profile.publicCredentials || {};
       suppressDNSProviderChange = true;
       $("#dnsProvider").dropdown("set selected", profile.provider);
       suppressDNSProviderChange = false;
@@ -608,7 +612,6 @@
       }
     }});
     $(".checkbox").checkbox();
-    $("#managedCAProfileSkipTLSCheckbox, #managedCAProfileDefaultCheckbox").checkbox();
 
     // Mutual exclusion: checking one unchecks the other to guarantee at least one NSs check
     $("#disableAuthoritativeNssCheckbox").on("change", function() {
@@ -895,7 +898,7 @@
       let providerName = $("#dnsProvider").dropdown("get value");
       let keepStoredCredentials = editingDNSProfileID !== "" &&
         providerName === editingDNSProfileProvider && editingDNSProfileHasCredentials;
-      renderDNSProviderCredentials(providerName, keepStoredCredentials);
+      renderDNSProviderCredentials(providerName, keepStoredCredentials, keepStoredCredentials ? editingDNSProfilePublicCredentials : {});
     });
 
     // Get filename form domains and input
