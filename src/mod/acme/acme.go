@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync"
 	"time"
 
 	"github.com/go-acme/lego/v5/acme"
@@ -689,8 +690,11 @@ func (a *ACMEHandler) HandleRenewCertificate(w http.ResponseWriter, r *http.Requ
 		w.Header().Set("Connection", "keep-alive")
 		w.Header().Set("X-Accel-Buffering", "no")
 	}
+	var streamWriteMu sync.Mutex
 	writeEvent := func(event, message string) {
 		if !streamLogs { return }
+		streamWriteMu.Lock()
+		defer streamWriteMu.Unlock()
 		message = strings.ReplaceAll(message, "\r", "")
 		for _, line := range strings.Split(message, "\n") {
 			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, line)
