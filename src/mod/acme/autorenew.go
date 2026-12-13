@@ -1308,7 +1308,12 @@ func (a *AutoRenewer) migrateLegacyDNSProfiles() bool {
 		if a.AcmeHandler.Database.Read("acme", certificateName+"_dns_provider", &provider) != nil { continue }
 		_ = a.AcmeHandler.Database.Read("acme", certificateName+"_dns_credentials", &credentials)
 		profileName := "Legacy - " + certificateName
-		profile := DNSChallengeProfile{ID:a.uniqueDNSChallengeProfileID(profileName), Name:profileName, Provider:provider, DNSServers:strings.Join(info.DNSServers, ",")}
+		profile := DNSChallengeProfile{
+			ID: a.uniqueDNSChallengeProfileID(profileName), Name: profileName, Provider: provider,
+			DNSServers: strings.Join(info.DNSServers, ","),
+			DisableRecursiveNssCheck: info.DisableRecursiveNssCheck,
+			DisableAuthoritativeNssCheck: info.DisableAuthoritativeNssCheck,
+		}
 		a.RenewerConfig.DNSChallengeProfiles = append(a.RenewerConfig.DNSChallengeProfiles, profile)
 		a.RenewerConfig.DNSChallengeAssignments[certificateName] = profile.ID
 		a.AcmeHandler.Database.Write("acme", dnsProfileProviderKey(profile.ID), provider)
