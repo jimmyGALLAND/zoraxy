@@ -69,29 +69,27 @@
     }
     #acme .acme-renew-cert-item .acme-renew-alt-toggle {
         flex: 0 0 auto;
-        margin: 0 !important;
+        margin: 0 0 0 auto !important;
         padding: 0.2em !important;
         cursor: pointer;
-        color: #70aee8 !important;
+        color: inherit !important;
         background: transparent !important;
         box-shadow: none !important;
     }
     #acme .acme-renew-cert-item.selected .acme-renew-alt-toggle {
-        color: #70aee8 !important;
+        color: inherit !important;
         background: transparent !important;
     }
     #acme .acme-renew-cert-item .acme-renew-alt-list {
         display: none;
         position: absolute;
         right: 0;
-        bottom: calc(100% + 0.35em);
+        bottom: 100%;
         z-index: 1000;
         box-sizing: border-box;
         min-width: 100%;
         max-width: 24em;
-        max-height: 10em;
-        overflow-y: auto;
-        overflow-x: hidden;
+        overflow: visible;
         padding: 0.55em 0.75em;
         border: 1px solid rgba(34,36,38,.2);
         border-radius: 0.25em;
@@ -108,6 +106,10 @@
         display: block;
         overflow-wrap: anywhere;
         color: #70aee8 !important;
+    }
+    #acme .acme-renew-cert-item .acme-renew-alt-list .acme-renew-cert-alias.expiredDomain {
+        color: #ee1f1f !important;
+        font-weight: 600;
     }
     body.darkTheme #acme .acme-renew-cert-item .acme-renew-alt-list {
         background: var(--theme_bg_primary) !important;
@@ -250,7 +252,7 @@
                 <tbody id="acmeRenewEnabledList"><tr><td><div class="acme-renew-cert-row"></div></td></tr></tbody>
             </table>
         </div>
-        <small><i class="ui red info circle icon"></i> Domains in red are expired. Alternative domain names are displayed in blue.</small><br><br>
+        <small id="acmeRenewExpiredLegend" style="display:none;"><i class="ui red info circle icon"></i> Domains in red are expired.</small><br><br>
         <div class="ui yellow message">
             Certificate auto-renew only works with CAs supported by Zoraxy. Check the Zoraxy wiki for the supported CA list.
         </div>
@@ -363,10 +365,12 @@
         item.append(primary);
         var aliases = record.domains.slice(1);
         if (aliases.length) {
-            item.append($("<i class='angle down icon acme-renew-alt-toggle' title='Show alternative domain names'>"));
+            item.append($("<i class='angle down icon acme-renew-alt-toggle'>"));
             var altList = $("<div class='acme-renew-alt-list'>");
             aliases.forEach(function(domain) {
-                altList.append($("<span class='acme-renew-cert-alias'>").text(domain));
+                var alias = $("<span class='acme-renew-cert-alias'>").text(domain);
+                if (expiredDomains.indexOf(domain) !== -1) { alias.addClass("expiredDomain"); }
+                altList.append(alias);
             });
             item.append(altList);
         }
@@ -441,6 +445,7 @@
 
     function bindRenewPolicyInteractions() {
         $(document).off(".acmeRenewBoard");
+        var renewAltHoverTimer = null;
         function closeRenewAltLists(exceptItem) {
             $(".acme-renew-cert-item").not(exceptItem).removeClass("alt-list-open").children(".acme-renew-alt-list").hide();
         }
@@ -449,7 +454,9 @@
             item.addClass("alt-list-open").children(".acme-renew-alt-list").show();
         }
         $(document).on("mouseenter.acmeRenewBoard",".acme-renew-alt-toggle",function(){
-            openRenewAltList($(this).closest(".acme-renew-cert-item"));
+            var item = $(this).closest(".acme-renew-cert-item");
+            clearTimeout(renewAltHoverTimer);
+            renewAltHoverTimer = setTimeout(function(){ openRenewAltList(item); }, 500);
         });
         $(document).on("click.acmeRenewBoard",".acme-renew-alt-toggle",function(event){
             event.preventDefault();
@@ -462,6 +469,7 @@
             }
         });
         $(document).on("mouseleave.acmeRenewBoard",".acme-renew-cert-item",function(){
+            clearTimeout(renewAltHoverTimer);
             $(this).removeClass("alt-list-open").children(".acme-renew-alt-list").hide();
         });
         $(document).on("click.acmeRenewBoard",".acme-renew-cert-item",function(event){ event.preventDefault(); selectRenewCertificate($(this).attr("data-filename"),$(this).attr("data-side"),event); });
@@ -499,6 +507,9 @@
             renewDisabledCertificates.push(filename);
         });
         renewDisabledCertificates.sort(function(a,b){ return (renewCertificateRecords[a].domains[0]||a).localeCompare(renewCertificateRecords[b].domains[0]||b); });
+        $("#acmeRenewExpiredLegend").toggle(Object.keys(renewCertificateRecords).some(function(filename){
+            return renewCertificateRecords[filename].domains.some(function(domain){ return expiredDomains.indexOf(domain) !== -1; });
+        }));
         bindRenewPolicyInteractions();
         renderRenewPolicyBoards();
     }
