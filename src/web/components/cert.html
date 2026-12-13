@@ -289,7 +289,7 @@
 
    function appendLegoCertificateLog(line) {
         var log = document.getElementById("legoCertificateLog");
-        log.textContent += line + "\\n";
+        log.textContent += line + "\n";
         log.scrollTop = log.scrollHeight;
    }
 
@@ -354,16 +354,16 @@
                 var chunk = await reader.read();
                 if (chunk.done) break;
                 buffer += decoder.decode(chunk.value, {stream: true});
-                var blocks = buffer.split("\\n\\n");
+                var blocks = buffer.split("\n\n");
                 buffer = blocks.pop();
                 blocks.forEach(function(block) {
                     var eventName = "message";
                     var dataLines = [];
-                    block.split("\\n").forEach(function(line) {
+                    block.split("\n").forEach(function(line) {
                         if (line.indexOf("event:") === 0) eventName = line.substring(6).trim();
                         else if (line.indexOf("data:") === 0) dataLines.push(line.substring(5).trimStart());
                     });
-                    var message = dataLines.join("\\n");
+                    var message = dataLines.join("\n");
                     if (eventName === "log") appendLegoCertificateLog(message);
                     else if (eventName === "success") {
                         appendLegoCertificateLog(message);
