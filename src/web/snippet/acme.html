@@ -34,7 +34,8 @@
         .acme-profile-table-wrap table {
           min-width: 520px;
         }
-        #dnsProfileEditor {
+        #dnsProfileEditor,
+        #caProfileEditor {
           margin-top: 1rem;
           padding: 1rem;
           border: 1px solid var(--divider_color, #ddd);
@@ -157,59 +158,95 @@
         <div class="menu" id="caProfileList"></div>
       </div>
     </div>
-    <div class="field" id="caInput" style="display:none;">
-      <label>Profile Name</label>
-      <input id="caProfileName" type="text" placeholder="e.g. Internal ACME">
-      <label>ACME Server URL</label>
-      <input id="caURL" type="text" placeholder="https://example.com/acme/dictionary">
-    </div>
-    <div class="field" id="kidInput" style="display:none;">
-      <label>EAB Credentials (KID) for current provider</label>
-      <input id="eab_kid" type="text" placeholder="Leave this field blank to keep the current configuration">
-    </div>
-    <div class="field" id="hmacInput" style="display:none;">
-      <label>EAB HMAC Key for current provider</label>
-      <input id="eab_hmac" type="text" placeholder="Leave this field blank to keep the current configuration">
-    </div>
-    <div class="field" id="skipTLS" style="display:none;">
-      <div class="ui checkbox">
-        <input type="checkbox" id="skipTLSCheckbox">
-        <label>Ignore TLS/SSL Verification Error<br><small>E.g. self-signed, expired certificate (Not Recommended)</small></label>
+  </div>
+
+  <div class="ui segment acme-profile-section" id="caProfileManager">
+    <h3><i class="certificate icon"></i> Certificate Authorities</h3>
+    <p>Create or edit custom ACME server profiles. Built-in authorities are managed by Zoraxy and cannot be edited here.</p>
+    <div class="ui form">
+      <div class="field">
+        <label>Custom ACME Server</label>
+        <div class="ui fluid search selection dropdown" id="caProfileManagerSelect">
+          <input type="hidden" name="caProfileManagerSelect">
+          <i class="dropdown icon"></i>
+          <div class="default text">Select a custom ACME Server</div>
+          <div class="menu" id="caProfileManagerList"></div>
+        </div>
       </div>
-    </div>
-    <button type="button" class="ui basic button" id="saveCustomCAProfile" onclick="saveCustomCAProfile();" style="display:none;"><i class="green save icon"></i> Save Custom ACME Server</button>
-    <div class="field" id="dnsChallenge">
-      <label>Challenge Type</label>
-      <div class="ui selection dropdown" id="dnsChallengeProfile">
-        <input type="hidden" name="dnsChallengeProfile" value="">
-        <i class="dropdown icon"></i>
-        <div class="default text">HTTP Challenge</div>
-        <div class="menu" id="dnsChallengeProfileList">
-          <div class="item" data-value="">HTTP Challenge</div>
-          <div class="item" data-value="__add__">Add DNS Challenge Profile</div>
+      <div id="caProfileEditor" style="display:none;">
+        <div class="two fields">
+          <div class="field">
+            <label>Profile Name</label>
+            <input id="managedCAProfileName" type="text" placeholder="e.g. Internal ACME">
+          </div>
+          <div class="field">
+            <label>ACME Email</label>
+            <input id="managedCAProfileEmail" type="email" placeholder="admin@example.com">
+          </div>
+        </div>
+        <div class="field">
+          <label>ACME Server URL</label>
+          <input id="managedCAProfileURL" type="text" placeholder="https://example.com/acme/directory">
+        </div>
+        <div class="two fields">
+          <div class="field">
+            <label>EAB Credentials (KID)</label>
+            <input id="managedCAProfileKID" type="password" placeholder="Leave empty to keep the saved KID">
+          </div>
+          <div class="field">
+            <label>EAB HMAC Key</label>
+            <input id="managedCAProfileHMAC" type="password" placeholder="Leave empty to keep the saved HMAC key">
+          </div>
+        </div>
+        <div class="field">
+          <div class="ui checkbox" id="managedCAProfileSkipTLSCheckbox">
+            <input type="checkbox" id="managedCAProfileSkipTLS">
+            <label>Ignore TLS/SSL Verification Error<br><small>E.g. self-signed, expired certificate (Not Recommended)</small></label>
+          </div>
+        </div>
+        <div class="field">
+          <div class="ui checkbox" id="managedCAProfileDefaultCheckbox">
+            <input type="checkbox" id="managedCAProfileDefault">
+            <label>Use as default for new certificates</label>
+          </div>
+        </div>
+        <div class="field">
+          <button type="button" class="ui primary button" onclick="saveCustomCAProfile();"><i class="save icon"></i> Save Custom ACME Server</button>
+          <button type="button" class="ui red basic button" id="deleteCustomCAProfile" onclick="deleteCustomCAProfile();" style="display:none;"><i class="trash icon"></i> Delete</button>
+          <button type="button" class="ui basic button" onclick="resetCustomCAProfileEditor();">Cancel</button>
         </div>
       </div>
     </div>
-    <div class="field dnsChallengeOptions" style="display:none;">
-      <div class="ui checkbox">
-        <input type="checkbox" id="disableRecursiveNssCheckbox">
-        <label>Disable Recursive NSs Propagation Check</label>
-      </div>
-    </div>
-    <div class="field dnsChallengeOptions" style="display:none;">
-      <div class="ui checkbox">
-        <input type="checkbox" id="disableAuthoritativeNssCheckbox">
-        <label>Disable Authoritative NSs Propagation Check</label>
-      </div>
-    </div>
-
-    <button id="obtainButton" class="ui basic button" type="submit"><i class="yellow refresh icon"></i> Get Certificate</button>
   </div>
 
   <div class="ui segment acme-profile-section" id="dnsProfileManager">
     <h3><i class="sitemap icon"></i> DNS Challenge Profiles</h3>
     <p>Create reusable DNS-01 challenge configurations. Select a saved profile to edit it, or choose the add option to create a new profile.</p>
     <div class="ui form">
+      <div class="field" id="dnsChallenge">
+        <label>Challenge Type</label>
+        <div class="ui fluid search selection dropdown" id="dnsChallengeProfile">
+          <input type="hidden" name="dnsChallengeProfile" value="">
+          <i class="dropdown icon"></i>
+          <div class="default text">HTTP Challenge</div>
+          <div class="menu" id="dnsChallengeProfileList">
+            <div class="item" data-value="">HTTP Challenge</div>
+            <div class="item" data-value="__add__">Add DNS Challenge Profile</div>
+          </div>
+        </div>
+      </div>
+      <div class="field dnsChallengeOptions" style="display:none;">
+        <div class="ui checkbox">
+          <input type="checkbox" id="disableRecursiveNssCheckbox">
+          <label>Disable Recursive NSs Propagation Check</label>
+        </div>
+      </div>
+      <div class="field dnsChallengeOptions" style="display:none;">
+        <div class="ui checkbox">
+          <input type="checkbox" id="disableAuthoritativeNssCheckbox">
+          <label>Disable Authoritative NSs Propagation Check</label>
+        </div>
+      </div>
       <div class="field">
         <label>DNS Challenge Profile</label>
         <div class="ui fluid search selection dropdown" id="dnsProfileManagerSelect">
@@ -252,6 +289,9 @@
     </div>
   </div>
 
+  <div class="field" style="margin-top:1.5rem;">
+    <button id="obtainButton" class="ui basic button" type="button"><i class="yellow refresh icon"></i> Get Certificate</button>
+  </div>
   <div class="ui divider"></div>
   <small>First time setting up HTTPS?<br>Try out our <a href="../tools/https.html" target="_blank">wizard</a></small>
   <button class="ui basic button"  style="float: right;" onclick="parent.hideSideWrapper();"><i class="remove icon"></i> Cancel</button>
@@ -263,12 +303,14 @@
     let caProfiles = [];
     let dnsProfiles = [];
     let editingDNSProfileID = "";
+    let editingCAProfileID = "";
     let dnsCredentialFormDirty = false;
     let suppressDNSProviderChange = false;
     let editingDNSProfileProvider = "";
     let editingDNSProfileHasCredentials = false;
     let suppressDNSProfileManagerChange = false;
     let selectDNSProfileForNewCertificate = false;
+    let suppressCAProfileManagerChange = false;
 
     function loadACMEProfiles(selectedID) {
       $.get("/api/acme/autoRenew/ca", function(data) {
