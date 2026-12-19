@@ -854,7 +854,9 @@ func (a *AutoRenewer) HandleRenewNowLive(w http.ResponseWriter, r *http.Request)
 		_, _ = fmt.Fprint(w, "\n")
 		flusher.Flush()
 	}
-	ctx := context.WithValue(r.Context(), acmeLogCallbackKey{}, func(line string) { sendEvent("log", line) })
+	requestCtx, cancel := context.WithTimeout(r.Context(), 15*time.Minute)
+	defer cancel()
+	ctx := context.WithValue(requestCtx, acmeLogCallbackKey{}, func(line string) { sendEvent("log", line) })
 	sendEvent("log", "Starting manual ACME renewal.")
 
 	scope, _ := utils.GetPara(r, "scope")
@@ -870,7 +872,7 @@ func (a *AutoRenewer) HandleRenewNowLive(w http.ResponseWriter, r *http.Request)
 	}
 	if r.Context().Err() != nil { return }
 	if err != nil {
-		if errors.Is(err, context.Canceled) { sendEvent("cancelled", "Renewal cancelled.") } else { sendEvent("error", err.Error()) }
+		if errors.Is(err, context.Canceled) { sendEvent("cancelled", "Renewal cancelled.") } else if errors.Is(err, context.DeadlineExceeded) { sendEvent("timeout", "The renewal procedure exceeded the 15-minute timeout.") } else { sendEvent("error", err.Error()) }
 		return
 	}
 	if len(renewedDomains) == 0 {
@@ -967,7 +969,7 @@ func (a *AutoRenewer) checkAndRenewCertificatesContext(ctx context.Context, rene
 	certFolder := a.CertFolder
 	files, err := os.ReadDir(certFolder)
 	if err != nil {
-		a.Logf("Read certificate store failed", err)
+		a.logRenewal(ctx, "Read certificate store failed", err)
 		return []string{}, err
 	}
 
@@ -975,6 +977,7 @@ func (a *AutoRenewer) checkAndRenewCertificatesContext(ctx context.Context, rene
 	if renewAll {
 		//Scan and renew all
 		for _, file := range files {
+			if err := ctx.Err(); err != nil { return nil, err }
 			if filepath.Ext(file.Name()) == ".crt" || filepath.Ext(file.Name()) == ".pem" {
 				//This is a public key file
 				certBytes, err := os.ReadFile(filepath.Join(certFolder, file.Name()))
@@ -986,7 +989,7 @@ func (a *AutoRenewer) checkAndRenewCertificatesContext(ctx context.Context, rene
 					DNSName, err := ExtractDomains(certBytes)
 					if err != nil {
 						//Maybe self signed. Ignore this
-						a.Logf("Encounted error when trying to resolve DNS name for cert "+file.Name(), err)
+						a.logRenewal(ctx, "Encounted error when trying to resolve DNS name for cert "+file.Name(), err)
 						continue
 					}
 
@@ -1000,6 +1003,7 @@ func (a *AutoRenewer) checkAndRenewCertificatesContext(ctx context.Context, rene
 	} else {
 		//Only renew those in the list
 		for _, file := range files {
+			if err := ctx.Err(); err != nil { return nil, err }
 			fileName := file.Name()
 			certName := fileName[:len(fileName)-len(filepath.Ext(fileName))]
 			if contains(filesToRenew, certName) {
@@ -1044,6 +1048,7 @@ func (a *AutoRenewer) renewExpiredDomains(certs []*ExpiredCerts) ([]string, erro
 
 func (a *AutoRenewer) renewExpiredDomainsContext(ctx context.Context, certs []*ExpiredCerts) ([]string, error) {
 	renewedCertFiles := []string{}
+	renewalErrors := []string{}
 	for _, expiredCert := range certs {
 		if err := ctx.Err(); err != nil { return renewedCertFiles, err }
 		a.logRenewal(ctx, "Renewing "+expiredCert.Filepath+" (Might take a few minutes)", nil)
@@ -1099,12 +1104,17 @@ func (a *AutoRenewer) renewExpiredDomainsContext(ctx context.Context, certs []*E
 		_, err = a.AcmeHandler.ObtainCertWithProfileContext(ctx, expiredCert.Domains, certName, authority.Email, authority.Type, authority.URL, authority.SkipTLS, useDNS, certInfo.PropTimeout, dnsServers, disableRecursiveNssCheck, disableAuthoritativeNssCheck, authority.ID, dnsProfileID)
 		if err != nil {
 			a.logRenewal(ctx, "Renew "+fileName+"("+strings.Join(expiredCert.Domains, ",")+") failed", err)
+			renewalErrors = append(renewalErrors, fileName+": "+err.Error())
+
 		} else {
 			a.logRenewal(ctx, "Successfully renewed "+filepath.Base(expiredCert.Filepath), nil)
 			renewedCertFiles = append(renewedCertFiles, filepath.Base(expiredCert.Filepath))
 		}
 	}
 
+	if len(renewalErrors) > 0 {
+		return renewedCertFiles, fmt.Errorf("one or more certificate renewals failed: %s", strings.Join(renewalErrors, "; "))
+	}
 	return renewedCertFiles, nil
 }
 

@@ -684,6 +684,9 @@
     // One shared live-log dialog for both certificate acquisition and renewal.
     var activeACMELogController = null;
     var activeACMELogFinished = false;
+
+    var activeACMELogID = 0;
+
     var acmeLogAutoCloseTimer = null;
 
     window.startACMELiveLog = function(url, options) {
@@ -720,9 +723,15 @@
             doc.body.appendChild(overlay);
         }
 
-        if (activeACMELogController) activeACMELogController.abort();
+
+        if (activeACMELogController && !activeACMELogFinished) {
+            msgbox("An ACME operation is already in progress.", false, 5000);
+            return;
+        }
         if (acmeLogAutoCloseTimer !== null) { clearInterval(acmeLogAutoCloseTimer); acmeLogAutoCloseTimer = null; }
         activeACMELogFinished = false;
+        var operationID = ++activeACMELogID;
+
         var output = overlay.querySelector("#acmeLiveLogOutput");
         var status = overlay.querySelector("#acmeLiveLogStatus");
         var header = overlay.querySelector("#acmeLiveLogHeader");
@@ -736,7 +745,9 @@
         overlay.classList.add("visible");
 
         function appendLog(message) {
-            if (!message) return;
+
+            if (operationID !== activeACMELogID || !message) return;
+
             output.textContent += message + "\n";
             output.scrollTop = output.scrollHeight;
         }
@@ -745,7 +756,9 @@
             overlay.classList.remove("visible");
         }
         function finish(state, message) {
-            if (activeACMELogFinished) return;
+
+            if (operationID !== activeACMELogID || activeACMELogFinished) return;
+
             activeACMELogFinished = true;
             status.textContent = (state === "success" ? "✓ " : state === "cancelled" ? "" : "⚠ ") + message;
             action.disabled = false;
@@ -830,7 +843,9 @@
             startMessage: "Running manual ACME renewal…",
             initialLog: "Starting manual certificate renewal.",
             successMessage: "Certificate renewal check completed.",
-            onSuccess: function() {
+
+            onFinish: function() {
+
                 initDomainFileList();
                 initAutoRenewPolicy();
             }
