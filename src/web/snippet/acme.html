@@ -1132,15 +1132,31 @@
       $("#filenameInput").val(longestSuffix);
     }
 
-    //Handle the renew now btn click
+    //Handle both manual renewal buttons through the shared live-log dialog.
     function renewNow(){
-      $.get("/api/acme/autoRenew/renewNow", function(data){
-        if (data.error != undefined){
-          parent.msgbox(data.error, false, 6000);
-        }else{
-          parent.msgbox(data)
+      if (typeof parent.startACMELiveLog !== "function") {
+        parent.msgbox("The shared ACME live-log interface is not available. Reload the ACME page and try again.", false, 8000);
+        return;
+      }
+
+      // The same handler is used by Renew Now and Renew Selected.
+      // The toggle determines which renewal policy is currently active.
+      var renewAll = $("#renewAllSupported").parent().checkbox("is checked");
+      var scope = renewAll ? "all" : "selected";
+      var params = new URLSearchParams({scope: scope});
+
+      parent.startACMELiveLog("/api/acme/autoRenew/renewNow/live?" + params.toString(), {
+        title: "Renewing certificates",
+        startMessage: "Running manual ACME renewal…",
+        initialLog: renewAll
+          ? "Starting manual renewal for all supported certificates."
+          : "Starting manual renewal for the selected certificates.",
+        successMessage: "Certificate renewal check completed.",
+        onFinish: function() {
+          initDomainTable();
+          if (parent.initManagedDomainCertificateList) parent.initManagedDomainCertificateList();
         }
-      })
+      });
     }
 
     function initAutoRenewPolicy(){
