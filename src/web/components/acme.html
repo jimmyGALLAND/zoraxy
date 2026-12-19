@@ -161,8 +161,44 @@
     #acme .acme-renew-cert-item .acme-renew-cert-alias { color: #9acbff; font-style: italic; font-weight: normal; }
     #acme .acme-renew-cert-item .expiredDomain { color: #ee1f1f; font-weight: 600; }
     #acme .acme-renew-policy-list tr.acme-renew-drop-target > td { background: rgba(33,133,208,.10); }
-    #acme .acme-renew-cert-item.touch-dragging { opacity:.7; outline:2px dashed #2185d0; z-index:2000; }
-    #acme .acme-renew-policy-list tbody.acme-touch-drop-target td { background:rgba(33,133,208,.16) !important; outline:2px dashed #2185d0; outline-offset:-3px; }
+    #acme .acme-renew-cert-item.touch-dragging { opacity:.22; outline:2px dashed #2185d0; z-index:1; }
+    #acme .acme-renew-touch-preview {
+        position:fixed !important;
+        z-index:10000 !important;
+        display:inline-flex !important;
+        width:max-content;
+        max-width:calc(100vw - 32px);
+        height:auto !important;
+        min-height:2.7em;
+        white-space:normal !important;
+        overflow-wrap:anywhere;
+        pointer-events:none !important;
+        opacity:.98 !important;
+        box-shadow:0 6px 22px rgba(0,0,0,.28) !important;
+        outline:2px solid #2185d0 !important;
+        transform:translate(12px,12px);
+    }
+    #acme .acme-renew-touch-preview .acme-renew-cert-primary {
+        white-space:normal !important;
+        overflow:visible !important;
+        overflow-wrap:anywhere;
+    }
+    #acme .acme-renew-policy-list tbody.acme-touch-drop-target td {
+        background:rgba(33,133,208,.16) !important;
+        outline:2px dashed #2185d0;
+        outline-offset:-3px;
+    }
+    #acme .acme-renew-policy-list tbody.acme-touch-drop-target td:after {
+        content:"Déposer ici";
+        display:block;
+        margin:.65em 0;
+        padding:.75em;
+        border:1px dashed #2185d0;
+        border-radius:.35em;
+        color:#2185d0;
+        text-align:center;
+        font-weight:700;
+    }
     @media (max-width: 760px) {
         #acme .acme-renew-policy-board { grid-template-columns: minmax(0,1fr); }
         #acme .acme-renew-policy-controls { flex-direction: row; padding-top: 0; order: 2; }
@@ -265,7 +301,7 @@
     <h3>Advanced Renew Policy</h3>
     <p>Configure which certificates the ACME auto-renewer should renew automatically.</p>
     <div class="ui segment renew_selected_certificate">
-        <p>Move certificates between the two lists to define the automatic renewal policy. Double-click a certificate or drag it to the other list to move it.</p>
+        <p>Move certificates between the two lists to define the automatic renewal policy. Double-click a certificate or drag it to the other list to move it. On smartphone, press and hold an item, then drag its visible preview onto the highlighted destination area.</p>
         <div class="acme-renew-policy-board">
             <table id="acmeRenewDisabledTable" class="ui very compact celled table acme-renew-policy-list">
                 <thead><tr><th><i class="red times circle icon"></i> Not enabled for auto-renew</th></tr></thead>
@@ -528,28 +564,57 @@
         // consistently support draggable elements, so add long-press pointer dragging.
         var touchDrag = null;
         var touchDragTimer = null;
+        var touchDragPreview = null;
         var suppressRenewClickUntil = 0;
+        function removeTouchDragPreview() {
+            if (touchDragPreview) { touchDragPreview.remove(); touchDragPreview = null; }
+        }
+        function positionTouchDragPreview(x, y) {
+            if (touchDragPreview) {
+                touchDragPreview.css({left:Math.max(8,Math.min(x + 12,window.innerWidth - touchDragPreview.outerWidth() - 8)) + "px",top:Math.max(8,Math.min(y + 12,window.innerHeight - touchDragPreview.outerHeight() - 8)) + "px"});
+            }
+        }
+        function getRenewDropListAt(x, y) {
+            var target = document.elementFromPoint(x, y);
+            return target ? $(target).closest("#acmeRenewDisabledList, #acmeRenewEnabledList") : $();
+        }
         $(document).on("pointerdown.acmeRenewBoard",".acme-renew-cert-item",function(event){
             if (event.originalEvent.pointerType !== "touch") return;
             var item = $(this), original = event.originalEvent;
-            touchDrag = {filename:item.attr("data-filename"),startX:original.clientX,startY:original.clientY,dragging:false};
+            touchDrag = {filename:item.attr("data-filename"),sourceSide:item.attr("data-side"),item:item,startX:original.clientX,startY:original.clientY,dragging:false};
             clearTimeout(touchDragTimer);
             touchDragTimer = setTimeout(function(){
                 if (!touchDrag) return;
                 touchDrag.dragging = true;
                 draggedRenewCertificate = touchDrag.filename;
-                item.addClass("touch-dragging");
+                closeRenewAltLists();
+                touchDrag.item.addClass("touch-dragging");
+                // Keep a readable copy under the finger: the original stays in its
+                // source column while the preview follows the touch position.
+                touchDragPreview = touchDrag.item.clone(false)
+                    .removeClass("touch-dragging selected alt-list-open")
+                    .addClass("acme-renew-touch-preview")
+                    .appendTo("body");
+                touchDragPreview.find(".acme-renew-alt-list").remove();
+                positionTouchDragPreview(touchDrag.startX, touchDrag.startY);
             }, 220);
         });
         $(document).on("pointermove.acmeRenewBoard",function(event){
             if (!touchDrag || event.originalEvent.pointerType !== "touch") return;
-            var dx=Math.abs(event.originalEvent.clientX-touchDrag.startX), dy=Math.abs(event.originalEvent.clientY-touchDrag.startY);
+            var x=event.originalEvent.clientX, y=event.originalEvent.clientY;
+            var dx=Math.abs(x-touchDrag.startX), dy=Math.abs(y-touchDrag.startY);
             if (!touchDrag.dragging && (dx>12 || dy>12)) { clearTimeout(touchDragTimer); touchDrag=null; return; }
             if (touchDrag && touchDrag.dragging) {
                 event.preventDefault();
-                var target=document.elementFromPoint(event.originalEvent.clientX,event.originalEvent.clientY);
+                positionTouchDragPreview(x, y);
+                var targetList=getRenewDropListAt(x,y);
                 $("#acmeRenewDisabledList, #acmeRenewEnabledList").removeClass("acme-touch-drop-target");
-                if (target) { var list=$(target).closest("#acmeRenewDisabledList, #acmeRenewEnabledList"); if(list.length) list.addClass("acme-touch-drop-target"); }
+                // The valid destination is always the opposite column, never
+                // the source column under the item being dragged.
+                var targetSide=touchDrag.sourceSide==="disabled"?"enabled":"disabled";
+                if (targetList.length && targetList.attr("id")===(targetSide==="enabled"?"acmeRenewEnabledList":"acmeRenewDisabledList")) {
+                    targetList.addClass("acme-touch-drop-target");
+                }
             }
         });
         $(document).on("pointerup.acmeRenewBoard pointercancel.acmeRenewBoard",function(event){
@@ -557,20 +622,18 @@
             if (!touchDrag || event.originalEvent.pointerType !== "touch") return;
             var drag=touchDrag; touchDrag=null;
             $(".touch-dragging").removeClass("touch-dragging");
+            removeTouchDragPreview();
             $("#acmeRenewDisabledList, #acmeRenewEnabledList").removeClass("acme-touch-drop-target");
             if (!drag.dragging || event.type==="pointercancel") return;
             event.preventDefault();
             suppressRenewClickUntil=Date.now()+500;
-            var target=document.elementFromPoint(event.originalEvent.clientX,event.originalEvent.clientY);
-            var list=target ? $(target).closest("#acmeRenewDisabledList, #acmeRenewEnabledList") : $();
-            if (!list.length) return;
-            var targetSide=list.attr("id")==="acmeRenewEnabledList"?"enabled":"disabled";
-            var sourceSide=renewDisabledCertificates.indexOf(drag.filename)!==-1?"disabled":"enabled";
-            if(sourceSide!==targetSide){
-                var source=sourceSide==="disabled"?renewDisabledCertificates:renewEnabledCertificates;
-                var moving=renewSelectedCertificates[drag.filename]?source.filter(function(name){return !!renewSelectedCertificates[name];}):[drag.filename];
-                moveRenewCertificates(sourceSide,targetSide,moving);
-            }
+            var list=getRenewDropListAt(event.originalEvent.clientX,event.originalEvent.clientY);
+            var targetSide=drag.sourceSide==="disabled"?"enabled":"disabled";
+            var expectedListID=targetSide==="enabled"?"acmeRenewEnabledList":"acmeRenewDisabledList";
+            if (!list.length || list.attr("id")!==expectedListID) return;
+            var source=drag.sourceSide==="disabled"?renewDisabledCertificates:renewEnabledCertificates;
+            var moving=renewSelectedCertificates[drag.filename]?source.filter(function(name){return !!renewSelectedCertificates[name];}):[drag.filename];
+            moveRenewCertificates(drag.sourceSide,targetSide,moving);
         });
         $(document).on("dragstart.acmeRenewBoard",".acme-renew-cert-item",function(event){ draggedRenewCertificate=$(this).attr("data-filename"); event.originalEvent.dataTransfer.setData("text/plain",draggedRenewCertificate); event.originalEvent.dataTransfer.effectAllowed="move"; });
         $(document).on("dragover.acmeRenewBoard","#acmeRenewDisabledList, #acmeRenewEnabledList",function(event){ event.preventDefault(); event.originalEvent.dataTransfer.dropEffect="move"; });
