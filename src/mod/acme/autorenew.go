@@ -759,34 +759,6 @@ func (a *AutoRenewer) HandleRenewPolicy(w http.ResponseWriter, r *http.Request) 
 	utils.SendJSONResponse(w, string(js))
 }
 
-func (a *AutoRenewer) HandleRenewNow(w http.ResponseWriter, r *http.Request) {
-	var renewedDomains []string
-	var err error
-	scope, _ := utils.GetPara(r, "scope")
-	switch scope {
-	case "all":
-		renewedDomains, err = a.checkAndRenewCertificates(true, nil)
-	case "selected":
-		renewedDomains, err = a.checkAndRenewCertificates(false, a.RenewerConfig.FilesToRenew)
-	default:
-		renewedDomains, err = a.CheckAndRenewCertificates()
-	}
-	if err != nil {
-		utils.SendErrorResponse(w, err.Error())
-		return
-	}
-
-	message := "Domains renewed"
-	if len(renewedDomains) == 0 {
-		message = ("All certificates are up-to-date!")
-	} else {
-		message = ("The following domains have been renewed: " + strings.Join(renewedDomains, ","))
-	}
-
-	js, _ := json.Marshal(message)
-	utils.SendJSONResponse(w, string(js))
-}
-
 // HandleRenewNowLive streams renewal output using the same event format as certificate acquisition.
 func (a *AutoRenewer) HandleRenewNowLive(w http.ResponseWriter, r *http.Request) {
 	flusher, ok := w.(http.Flusher)
