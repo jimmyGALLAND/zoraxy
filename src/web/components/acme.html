@@ -44,6 +44,7 @@
     #acme .acme-renew-cert-row { display: flex; align-items: center; gap: 0.55em; flex-wrap: wrap; overflow: visible; }
     #acme .acme-renew-cert-item.ui.label {
         position: relative;
+        touch-action: none;
         display: inline-flex;
         align-items: center;
         gap: 0.55em;
@@ -67,6 +68,33 @@
         text-overflow: ellipsis;
         white-space: nowrap;
     }
+    #acme .acme-renew-cert-item .acme-renew-cert-expiry {
+        display: inline-flex;
+        flex: 0 0 auto;
+        align-items: center;
+        padding: 0.32em 0.55em;
+        border-radius: 999px;
+        font-size: 0.78em;
+        font-weight: 700;
+        line-height: 1;
+        white-space: nowrap;
+    }
+    #acme .acme-renew-cert-item .acme-renew-cert-expiry-valid {
+        color: #1769aa !important;
+        background: rgba(38,139,210,.16) !important;
+    }
+    #acme .acme-renew-cert-item .acme-renew-cert-expiry-soon {
+        color: #995500 !important;
+        background: rgba(229,138,22,.20) !important;
+    }
+    #acme .acme-renew-cert-item .acme-renew-cert-expiry-expired {
+        color: #b71c1c !important;
+        background: rgba(229,57,53,.16) !important;
+    }
+    /* Keep expiration status legible even when the certificate item is selected. */
+    #acme .acme-renew-cert-item.selected .acme-renew-cert-expiry-valid { color: #268bd2 !important; }
+    #acme .acme-renew-cert-item.selected .acme-renew-cert-expiry-soon { color: #e58a16 !important; }
+    #acme .acme-renew-cert-item.selected .acme-renew-cert-expiry-expired { color: #e53935 !important; }
     #acme .acme-renew-cert-item .acme-renew-alt-toggle {
         flex: 0 0 auto;
         margin: 0 0 0 auto !important;
@@ -105,7 +133,7 @@
     #acme .acme-renew-cert-item .acme-renew-alt-list .acme-renew-cert-alias {
         display: block;
         overflow-wrap: anywhere;
-        color: #70aee8 !important;
+        color: #9acbff !important;
     }
     #acme .acme-renew-cert-item .acme-renew-alt-list .acme-renew-cert-alias.expiredDomain {
         color: #ee1f1f !important;
@@ -125,14 +153,16 @@
         outline-offset: 1px;
         box-shadow: 0 0 0 2px rgba(33,186,69,.12);
     }
-    #acme .acme-renew-cert-item.selected .acme-renew-cert-alias { color: #70aee8 !important; }
+    #acme .acme-renew-cert-item.selected .acme-renew-cert-alias { color: #9acbff !important; }
     body.darkTheme #acme .acme-renew-cert-item.selected {
         background: rgba(33,186,69,.22) !important;
         color: var(--text_color) !important;
     }
-    #acme .acme-renew-cert-item .acme-renew-cert-alias { color: #70aee8; font-style: italic; font-weight: normal; }
+    #acme .acme-renew-cert-item .acme-renew-cert-alias { color: #9acbff; font-style: italic; font-weight: normal; }
     #acme .acme-renew-cert-item .expiredDomain { color: #ee1f1f; font-weight: 600; }
     #acme .acme-renew-policy-list tr.acme-renew-drop-target > td { background: rgba(33,133,208,.10); }
+    #acme .acme-renew-cert-item.touch-dragging { opacity:.7; outline:2px dashed #2185d0; z-index:2000; }
+    #acme .acme-renew-policy-list tbody.acme-touch-drop-target td { background:rgba(33,133,208,.16) !important; outline:2px dashed #2185d0; outline-offset:-3px; }
     @media (max-width: 760px) {
         #acme .acme-renew-policy-board { grid-template-columns: minmax(0,1fr); }
         #acme .acme-renew-policy-controls { flex-direction: row; padding-top: 0; order: 2; }
@@ -288,6 +318,7 @@
     var renewSelectedCertificates = {};
     var lastRenewSelection = null;
     var draggedRenewCertificate = "";
+    var acmeEarlyRenewDays = 30;
 
     // Widget initialization
     $("#defaultCA").dropdown();
@@ -363,9 +394,21 @@
         var primary = $("<span class='acme-renew-cert-primary'>").text(record.domains.length ? record.domains[0] : filename);
         if (isExpired) { primary.addClass("expiredDomain"); }
         item.append(primary);
+
+        // Expiration metadata is supplied by /api/cert/list?date=true.
+        if (record.expireDate && record.expireDate !== "Unknown") {
+            var dateParts = record.expireDate.substring(0, 10).split("-");
+            var displayDate = dateParts.length === 3 ? dateParts[2] + "/" + dateParts[1] + "/" + dateParts[0] : record.expireDate;
+            var expiryClass = isExpired ? "expired" : (record.remainingDays < acmeEarlyRenewDays ? "soon" : "valid");
+            var expiry = $("<span class='acme-renew-cert-expiry'>")
+                .addClass("acme-renew-cert-expiry-" + expiryClass)
+                .text(displayDate);
+            item.append(expiry);
+        }
+
         var aliases = record.domains.slice(1);
         if (aliases.length) {
-            item.append($("<i class='angle down icon acme-renew-alt-toggle'>"));
+            item.append($("<i class='tags icon acme-renew-alt-toggle' title='Show alternate domain names' aria-label='Show alternate domain names'>"));
             var altList = $("<div class='acme-renew-alt-list'>");
             aliases.forEach(function(domain) {
                 var alias = $("<span class='acme-renew-cert-alias'>").text(domain);
@@ -472,11 +515,63 @@
             clearTimeout(renewAltHoverTimer);
             $(this).removeClass("alt-list-open").children(".acme-renew-alt-list").hide();
         });
-        $(document).on("click.acmeRenewBoard",".acme-renew-cert-item",function(event){ event.preventDefault(); selectRenewCertificate($(this).attr("data-filename"),$(this).attr("data-side"),event); });
+        $(document).on("click.acmeRenewBoard",".acme-renew-cert-item",function(event){
+            if (Date.now() < suppressRenewClickUntil) { event.preventDefault(); return; }
+            event.preventDefault();
+            selectRenewCertificate($(this).attr("data-filename"),$(this).attr("data-side"),event);
+        });
         $(document).on("click.acmeRenewBoard",function(){
             closeRenewAltLists();
         });
         $(document).on("dblclick.acmeRenewBoard",".acme-renew-cert-item",function(event){ event.preventDefault(); var filename=$(this).attr("data-filename"), side=$(this).attr("data-side"); moveRenewCertificates(side,side==="disabled"?"enabled":"disabled",[filename]); });
+        // Desktop uses native HTML drag-and-drop. Mobile browsers do not
+        // consistently support draggable elements, so add long-press pointer dragging.
+        var touchDrag = null;
+        var touchDragTimer = null;
+        var suppressRenewClickUntil = 0;
+        $(document).on("pointerdown.acmeRenewBoard",".acme-renew-cert-item",function(event){
+            if (event.originalEvent.pointerType !== "touch") return;
+            var item = $(this), original = event.originalEvent;
+            touchDrag = {filename:item.attr("data-filename"),startX:original.clientX,startY:original.clientY,dragging:false};
+            clearTimeout(touchDragTimer);
+            touchDragTimer = setTimeout(function(){
+                if (!touchDrag) return;
+                touchDrag.dragging = true;
+                draggedRenewCertificate = touchDrag.filename;
+                item.addClass("touch-dragging");
+            }, 220);
+        });
+        $(document).on("pointermove.acmeRenewBoard",function(event){
+            if (!touchDrag || event.originalEvent.pointerType !== "touch") return;
+            var dx=Math.abs(event.originalEvent.clientX-touchDrag.startX), dy=Math.abs(event.originalEvent.clientY-touchDrag.startY);
+            if (!touchDrag.dragging && (dx>12 || dy>12)) { clearTimeout(touchDragTimer); touchDrag=null; return; }
+            if (touchDrag && touchDrag.dragging) {
+                event.preventDefault();
+                var target=document.elementFromPoint(event.originalEvent.clientX,event.originalEvent.clientY);
+                $("#acmeRenewDisabledList, #acmeRenewEnabledList").removeClass("acme-touch-drop-target");
+                if (target) { var list=$(target).closest("#acmeRenewDisabledList, #acmeRenewEnabledList"); if(list.length) list.addClass("acme-touch-drop-target"); }
+            }
+        });
+        $(document).on("pointerup.acmeRenewBoard pointercancel.acmeRenewBoard",function(event){
+            clearTimeout(touchDragTimer);
+            if (!touchDrag || event.originalEvent.pointerType !== "touch") return;
+            var drag=touchDrag; touchDrag=null;
+            $(".touch-dragging").removeClass("touch-dragging");
+            $("#acmeRenewDisabledList, #acmeRenewEnabledList").removeClass("acme-touch-drop-target");
+            if (!drag.dragging || event.type==="pointercancel") return;
+            event.preventDefault();
+            suppressRenewClickUntil=Date.now()+500;
+            var target=document.elementFromPoint(event.originalEvent.clientX,event.originalEvent.clientY);
+            var list=target ? $(target).closest("#acmeRenewDisabledList, #acmeRenewEnabledList") : $();
+            if (!list.length) return;
+            var targetSide=list.attr("id")==="acmeRenewEnabledList"?"enabled":"disabled";
+            var sourceSide=renewDisabledCertificates.indexOf(drag.filename)!==-1?"disabled":"enabled";
+            if(sourceSide!==targetSide){
+                var source=sourceSide==="disabled"?renewDisabledCertificates:renewEnabledCertificates;
+                var moving=renewSelectedCertificates[drag.filename]?source.filter(function(name){return !!renewSelectedCertificates[name];}):[drag.filename];
+                moveRenewCertificates(sourceSide,targetSide,moving);
+            }
+        });
         $(document).on("dragstart.acmeRenewBoard",".acme-renew-cert-item",function(event){ draggedRenewCertificate=$(this).attr("data-filename"); event.originalEvent.dataTransfer.setData("text/plain",draggedRenewCertificate); event.originalEvent.dataTransfer.effectAllowed="move"; });
         $(document).on("dragover.acmeRenewBoard","#acmeRenewDisabledList, #acmeRenewEnabledList",function(event){ event.preventDefault(); event.originalEvent.dataTransfer.dropEffect="move"; });
         $(document).on("drop.acmeRenewBoard","#acmeRenewDisabledList, #acmeRenewEnabledList",function(event){
@@ -499,11 +594,21 @@
         $("#acmeRenewMoveAllLeft").off("click").on("click",function(){moveRenewCertificates("enabled","disabled",renewEnabledCertificates.slice());});
     }
 
-    function renderDomainTable(domainFileList) {
+    function renderDomainTable(domainFileList, certificateDetails) {
         renewCertificateRecords = {}; renewDisabledCertificates = []; renewEnabledCertificates = []; renewSelectedCertificates = {};
+        var detailsByFilename = {};
+        (certificateDetails || []).forEach(function(info) {
+            if (info && info.Filename) { detailsByFilename[info.Filename] = info; }
+        });
         Object.keys(domainFileList || {}).forEach(function(filename){
             var domains=domainFileList[filename]||[];
-            renewCertificateRecords[filename]={filename:filename,domains:domains};
+            var details = detailsByFilename[filename] || {};
+            renewCertificateRecords[filename]={
+                filename:filename,
+                domains:domains,
+                expireDate:details.ExpireDate || "",
+                remainingDays:typeof details.RemainingDays === "number" ? details.RemainingDays : Number.MAX_SAFE_INTEGER
+            };
             renewDisabledCertificates.push(filename);
         });
         renewDisabledCertificates.sort(function(a,b){ return (renewCertificateRecords[a].domains[0]||a).localeCompare(renewCertificateRecords[b].domains[0]||b); });
@@ -528,9 +633,37 @@
     }
 
     function initDomainTable() {
-        $.get("/api/cert/listdomains?compact=true",function(data){
-            if (data.error !== undefined) { msgbox(data.error,false); } else { renderDomainTable(data); }
-            initAutoRenewPolicy();
+        // Use the active AutoRenewer threshold, not a hard-coded UI value.
+        $.get("/api/acme/autoRenew/earlyRenewDays", function(days) {
+            if (typeof days === "number" && days >= 0) { acmeEarlyRenewDays = days; }
+            loadCertificateSelectorData();
+        }).fail(function() {
+            loadCertificateSelectorData();
+        });
+    }
+
+    function loadCertificateSelectorData() {
+        // Fetch expiry dates from the certificate inventory, then merge them
+        // with the compact filename-to-domains map used by the selector.
+        $.get("/api/cert/list?date=true", function(details) {
+            $.get("/api/cert/listdomains?compact=true", function(data) {
+                if (data.error !== undefined) { msgbox(data.error,false); }
+                else { renderDomainTable(data, details); }
+                initAutoRenewPolicy();
+            }).fail(function() {
+                msgbox("Failed to load certificate domains", false, 6000);
+                initAutoRenewPolicy();
+            });
+        }).fail(function() {
+            // Keep the selector usable if the optional expiry metadata request fails.
+            $.get("/api/cert/listdomains?compact=true", function(data) {
+                if (data.error !== undefined) { msgbox(data.error,false); }
+                else { renderDomainTable(data, []); }
+                initAutoRenewPolicy();
+            }).fail(function() {
+                msgbox("Failed to load certificate domains", false, 6000);
+                initAutoRenewPolicy();
+            });
         });
     }
 
@@ -551,7 +684,9 @@
     // One shared live-log dialog for both certificate acquisition and renewal.
     var activeACMELogController = null;
     var activeACMELogFinished = false;
+
     var activeACMELogID = 0;
+
     var acmeLogAutoCloseTimer = null;
 
     window.startACMELiveLog = function(url, options) {
@@ -588,6 +723,7 @@
             doc.body.appendChild(overlay);
         }
 
+
         if (activeACMELogController && !activeACMELogFinished) {
             msgbox("An ACME operation is already in progress.", false, 5000);
             return;
@@ -595,6 +731,7 @@
         if (acmeLogAutoCloseTimer !== null) { clearInterval(acmeLogAutoCloseTimer); acmeLogAutoCloseTimer = null; }
         activeACMELogFinished = false;
         var operationID = ++activeACMELogID;
+
         var output = overlay.querySelector("#acmeLiveLogOutput");
         var status = overlay.querySelector("#acmeLiveLogStatus");
         var header = overlay.querySelector("#acmeLiveLogHeader");
@@ -608,7 +745,9 @@
         overlay.classList.add("visible");
 
         function appendLog(message) {
+
             if (operationID !== activeACMELogID || !message) return;
+
             output.textContent += message + "\n";
             output.scrollTop = output.scrollHeight;
         }
@@ -617,7 +756,9 @@
             overlay.classList.remove("visible");
         }
         function finish(state, message) {
+
             if (operationID !== activeACMELogID || activeACMELogFinished) return;
+
             activeACMELogFinished = true;
             status.textContent = (state === "success" ? "✓ " : state === "cancelled" ? "" : "⚠ ") + message;
             action.disabled = false;
@@ -702,7 +843,9 @@
             startMessage: "Running manual ACME renewal…",
             initialLog: "Starting manual certificate renewal.",
             successMessage: "Certificate renewal check completed.",
+
             onFinish: function() {
+
                 initDomainFileList();
                 initAutoRenewPolicy();
             }

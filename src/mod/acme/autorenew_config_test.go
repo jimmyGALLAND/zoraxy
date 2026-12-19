@@ -29,7 +29,7 @@ func TestAutoRenewConfigMigrationMovesEmailIntoDefaultCA(t *testing.T) {
 		t.Fatal(err)
 	}
 	testLogger, _ := logger.NewFmtLogger()
-	renewer, err := NewAutoRenewer(configPath, tempDir, 86400, 30, &ACMEHandler{}, testLogger)
+	renewer, err := NewAutoRenewer(configPath, tempDir, 86400, &ACMEHandler{}, testLogger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestAutoRenewConfigMigrationPreservesCertificateIssuer(t *testing.T) {
 	}
 
 	testLogger, _ := logger.NewFmtLogger()
-	renewer, err := NewAutoRenewer(configPath, tempDir, 86400, 30, &ACMEHandler{}, testLogger)
+	renewer, err := NewAutoRenewer(configPath, tempDir, 86400, &ACMEHandler{}, testLogger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestAutoRenewConfigMigrationIgnoresOrphanedCertificateMetadata(t *testing.T
 	}
 
 	testLogger, _ := logger.NewFmtLogger()
-	renewer, err := NewAutoRenewer(configPath, tempDir, 86400, 30, &ACMEHandler{}, testLogger)
+	renewer, err := NewAutoRenewer(configPath, tempDir, 86400, &ACMEHandler{}, testLogger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -191,7 +191,7 @@ func TestAutoRenewConfigMigrationPrunesAssignmentsWithoutCertificateFiles(t *tes
 	}
 
 	testLogger, _ := logger.NewFmtLogger()
-	renewer, err := NewAutoRenewer(configPath, tempDir, 86400, 30, &ACMEHandler{}, testLogger)
+	renewer, err := NewAutoRenewer(configPath, tempDir, 86400, &ACMEHandler{}, testLogger)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -274,7 +274,7 @@ func TestLegacyACMEStateMigratesOnlyToDefaultProfile(t *testing.T) {
 
 	testLogger, _ := logger.NewFmtLogger()
 	handler := &ACMEHandler{Database: db, Logger: testLogger}
-	if _, err := NewAutoRenewer(configPath, tempDir, 86400, 30, handler, testLogger); err != nil {
+	if _, err := NewAutoRenewer(configPath, tempDir, 86400, handler, testLogger); err != nil {
 		t.Fatal(err)
 	}
 
@@ -306,7 +306,7 @@ func TestLegacyACMEStateMigratesOnlyToDefaultProfile(t *testing.T) {
 	if err := os.WriteFile(configPath, content, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewAutoRenewer(configPath, tempDir, 86400, 30, handler, testLogger); err != nil {
+	if _, err := NewAutoRenewer(configPath, tempDir, 86400, handler, testLogger); err != nil {
 		t.Fatal(err)
 	}
 	if db.KeyExists(acmeAccountTable, secondaryAccountKey) {
@@ -381,7 +381,7 @@ func TestLegacyDNSChallengeSettingsMigrateToReusableProfile(t *testing.T) {
 
 	testLogger, _ := logger.NewFmtLogger()
 	handler := &ACMEHandler{Database: db, Logger: testLogger}
-	renewer, err := NewAutoRenewer(configPath, tempDir, 86400, 30, handler, testLogger)
+	renewer, err := NewAutoRenewer(configPath, tempDir, 86400, handler, testLogger)
 	if err != nil { t.Fatal(err) }
 
 	profileID := renewer.RenewerConfig.DNSChallengeAssignments["legacy.example"]
