@@ -368,7 +368,7 @@ func startupSequence() {
 		ACME_AUTORENEW_CONFIG_PATH,
 		CONF_CERT_STORE,
 		int64(*acmeAutoRenewInterval),
-		*acmeCertAutoRenewDays,
+		30,
 		acmeHandler,
 		SystemWideLogger,
 	)
