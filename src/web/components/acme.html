@@ -681,13 +681,158 @@
         });
     }
 
-    function acmeRenewNow(scope){
-        var request = {scope: scope};
-        $.get("/api/acme/autoRenew/renewNow", request, function(data){
-            if (data.error != undefined){
-                msgbox(data.error, false, 6000);
+    // One shared live-log dialog for both certificate acquisition and renewal.
+    var activeACMELogController = null;
+    var activeACMELogFinished = false;
+    var acmeLogAutoCloseTimer = null;
+
+    window.startACMELiveLog = function(url, options) {
+        options = options || {};
+        var doc = document;
+        var overlay = doc.getElementById("acmeLiveLogOverlay");
+        if (!doc.getElementById("acmeLiveLogStyles")) {
+            var style = doc.createElement("style");
+            style.id = "acmeLiveLogStyles";
+            style.textContent = `
+                #acmeLiveLogOverlay { position:fixed; inset:0; z-index:2147483000; display:none; align-items:center; justify-content:center; padding:16px; box-sizing:border-box; background:rgba(0,0,0,.62); }
+                #acmeLiveLogOverlay.visible { display:flex; }
+                #acmeLiveLogDialog { width:min(780px, calc(100vw - 32px)); max-height:calc(100vh - 32px); display:flex; flex-direction:column; overflow:hidden; border-radius:7px; background:var(--theme_bg_primary, #fff); color:var(--text_color, #222); border:1px solid var(--divider_color, rgba(0,0,0,.18)); box-shadow:0 12px 48px rgba(0,0,0,.45); }
+                #acmeLiveLogHeader, #acmeLiveLogBody, #acmeLiveLogFooter { padding:16px 20px; }
+                #acmeLiveLogHeader { font-size:1.15rem; font-weight:600; border-bottom:1px solid var(--divider_color, rgba(0,0,0,.15)); }
+                #acmeLiveLogBody { overflow:auto; }
+                #acmeLiveLogOutput { box-sizing:border-box; height:min(52vh,440px); overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; margin:0; border:1px solid var(--divider_color, rgba(0,0,0,.2)); border-radius:4px; background:rgba(127,127,127,.13); color:inherit; font:12px/1.5 monospace; }
+                #acmeLiveLogFooter { display:flex; justify-content:flex-end; border-top:1px solid var(--divider_color, rgba(0,0,0,.15)); }
+                #acmeLiveLogAction { cursor:pointer; padding:9px 18px; border:1px solid var(--divider_color, #aaa); border-radius:4px; background:transparent; color:inherit; font:inherit; font-weight:600; }
+                #acmeLiveLogAction.acme-log-cancel { border:1px solid #db2828; color:#db2828; }
+                #acmeLiveLogAction.acme-log-success { border:1px solid #21ba45; color:#21ba45; }
+                #acmeLiveLogAction:disabled { opacity:.55; cursor:wait; }
+                body.darkTheme #acmeLiveLogDialog { background:var(--theme_bg_primary, #202124); color:var(--text_color, #eee); }
+            `;
+            doc.head.appendChild(style);
+        }
+        if (!overlay) {
+            overlay = doc.createElement("div");
+            overlay.id = "acmeLiveLogOverlay";
+            overlay.setAttribute("role", "dialog");
+            overlay.setAttribute("aria-modal", "true");
+            overlay.setAttribute("aria-labelledby", "acmeLiveLogHeader");
+            overlay.innerHTML = '<div id="acmeLiveLogDialog"><div id="acmeLiveLogHeader"></div><div id="acmeLiveLogBody"><p id="acmeLiveLogStatus"></p><pre id="acmeLiveLogOutput" role="log" aria-live="polite"></pre></div><div id="acmeLiveLogFooter"><button type="button" id="acmeLiveLogAction">Cancel</button></div></div>';
+            doc.body.appendChild(overlay);
+        }
+
+        if (activeACMELogController) activeACMELogController.abort();
+        if (acmeLogAutoCloseTimer !== null) { clearInterval(acmeLogAutoCloseTimer); acmeLogAutoCloseTimer = null; }
+        activeACMELogFinished = false;
+        var output = overlay.querySelector("#acmeLiveLogOutput");
+        var status = overlay.querySelector("#acmeLiveLogStatus");
+        var header = overlay.querySelector("#acmeLiveLogHeader");
+        var action = overlay.querySelector("#acmeLiveLogAction");
+        header.textContent = options.title || "ACME certificate operation";
+        status.textContent = options.startMessage || "Starting ACME procedure…";
+        output.textContent = "";
+        action.disabled = false;
+        action.className = "acme-log-cancel";
+        action.innerHTML = '<i class="times icon" aria-hidden="true"></i> Cancel';
+        overlay.classList.add("visible");
+
+        function appendLog(message) {
+            if (!message) return;
+            output.textContent += message + "\n";
+            output.scrollTop = output.scrollHeight;
+        }
+        function closeDialog() {
+            if (acmeLogAutoCloseTimer !== null) { clearInterval(acmeLogAutoCloseTimer); acmeLogAutoCloseTimer = null; }
+            overlay.classList.remove("visible");
+        }
+        function finish(state, message) {
+            if (activeACMELogFinished) return;
+            activeACMELogFinished = true;
+            status.textContent = (state === "success" ? "✓ " : state === "cancelled" ? "" : "⚠ ") + message;
+            action.disabled = false;
+            action.className = "";
+            action.onclick = closeDialog;
+            activeACMELogController = null;
+            if (state === "success") {
+                action.classList.add("acme-log-success");
+                var secondsRemaining = 5;
+                action.innerHTML = '<i class="check icon" aria-hidden="true"></i> Close (' + secondsRemaining + ')';
+                acmeLogAutoCloseTimer = setInterval(function() {
+                    secondsRemaining--;
+                    if (!overlay.classList.contains("visible") || secondsRemaining <= 0) { closeDialog(); return; }
+                    action.innerHTML = '<i class="check icon" aria-hidden="true"></i> Close (' + secondsRemaining + ')';
+                }, 1000);
+                if (typeof options.onSuccess === "function") options.onSuccess(message);
             } else {
-                msgbox(data);
+                action.textContent = "Close";
+                if (state === "cancelled") msgbox("ACME operation cancelled", false, 6000);
+                else msgbox(message, false, 12000);
+            }
+            if (typeof options.onFinish === "function") options.onFinish(state === "success", state);
+        }
+
+        action.onclick = function() {
+            if (!activeACMELogFinished && activeACMELogController) {
+                appendLog("Cancellation requested by user.");
+                status.textContent = "Cancelling…";
+                action.disabled = true;
+                activeACMELogController.abort();
+            }
+        };
+        appendLog(options.initialLog || "Starting ACME request…");
+        activeACMELogController = new AbortController();
+        var controller = activeACMELogController;
+
+        fetch(url, {method:"GET", headers:{"Accept":"text/event-stream"}, signal:controller.signal, cache:"no-store"})
+            .then(async function(response) {
+                if (!response.ok) throw new Error("HTTP " + response.status + " " + response.statusText);
+                var contentType = response.headers.get("content-type") || "";
+                if (contentType.indexOf("text/event-stream") === -1) {
+                    var body = await response.text();
+                    try { var parsed = JSON.parse(body); throw new Error(parsed.error || parsed.message || body); }
+                    catch (error) { if (error instanceof SyntaxError) throw new Error(body || "Unexpected response from ACME server."); throw error; }
+                }
+                if (!response.body || !response.body.getReader) throw new Error("Streaming is not supported by this browser.");
+                var reader = response.body.getReader();
+                var decoder = new TextDecoder();
+                var buffer = "";
+                while (true) {
+                    var part = await reader.read();
+                    if (part.done) break;
+                    buffer += decoder.decode(part.value, {stream:true}).replace(/\r\n/g, "\n");
+                    var blocks = buffer.split("\n\n");
+                    buffer = blocks.pop();
+                    blocks.forEach(function(block) {
+                        var eventName = "message", lines = [];
+                        block.split("\n").forEach(function(line) {
+                            if (line.indexOf("event:") === 0) eventName = line.substring(6).trim();
+                            else if (line.indexOf("data:") === 0) lines.push(line.substring(5).trimStart());
+                        });
+                        var data = lines.join("\n");
+                        if (eventName === "log" || eventName === "message") appendLog(data);
+                        else if (eventName === "success") { appendLog(data); finish("success", options.successMessage || data || "ACME operation completed successfully."); }
+                        else if (eventName === "cancelled") { appendLog(data); finish("cancelled", data || "ACME operation cancelled."); }
+                        else if (eventName === "timeout") { appendLog(data); finish("timeout", data || "The ACME procedure timed out."); }
+                        else if (eventName === "error") { appendLog(data); finish("error", data || "ACME operation failed."); }
+                    });
+                }
+                if (!activeACMELogFinished) finish("error", "The procedure ended without a final status.");
+            })
+            .catch(function(error) {
+                if (error.name === "AbortError") finish("cancelled", "ACME operation cancelled.");
+                else { appendLog("Request error: " + error.message); finish("error", options.errorMessage || ("ACME operation failed: " + error.message)); }
+            });
+    };
+
+    function acmeRenewNow(scope){
+        var params = new URLSearchParams({scope: scope || "all"});
+        window.startACMELiveLog("/api/acme/autoRenew/renewNow/live?" + params.toString(), {
+            title: "Renewing certificates",
+            startMessage: "Running manual ACME renewal…",
+            initialLog: "Starting manual certificate renewal.",
+            successMessage: "Certificate renewal check completed.",
+            onSuccess: function() {
+                initDomainFileList();
+                initAutoRenewPolicy();
             }
         });
     }

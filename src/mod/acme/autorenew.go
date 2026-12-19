@@ -1,6 +1,7 @@
 package acme
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,7 +11,9 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"imuslab.com/zoraxy/mod/info/logger"
@@ -25,6 +28,7 @@ import (
 
 type AutoRenewConfig struct {
 	Enabled                         bool
+	EarlyRenewDays                  int `json:"earlyRenewDays"`
 	LegacyEmail                     string `json:"Email,omitempty"`
 	RenewAll                        bool
 	FilesToRenew                    []string
@@ -95,13 +99,9 @@ type ExpiredCerts struct {
 
 // Create an auto renew agent, require config filepath and auto scan & renew interval (seconds)
 // Set renew check interval to 0 for auto (1 day)
-func NewAutoRenewer(config string, certFolder string, renewCheckInterval int64, earlyRenewDays int, AcmeHandler *ACMEHandler, logger *logger.Logger) (*AutoRenewer, error) {
+func NewAutoRenewer(config string, certFolder string, renewCheckInterval int64, AcmeHandler *ACMEHandler, logger *logger.Logger) (*AutoRenewer, error) {
 	if renewCheckInterval == 0 {
 		renewCheckInterval = 86400 //1 day
-	}
-
-	if earlyRenewDays == 0 {
-		earlyRenewDays = 30
 	}
 
 	//Load the config file. If not found, create one
@@ -130,6 +130,10 @@ func NewAutoRenewer(config string, certFolder string, renewCheckInterval int64, 
 		return nil, errors.New("Malformed acme config file: " + err.Error())
 	}
 
+	if renewerConfig.EarlyRenewDays != 10 && renewerConfig.EarlyRenewDays != 15 && renewerConfig.EarlyRenewDays != 30 && renewerConfig.EarlyRenewDays != 45 && renewerConfig.EarlyRenewDays != 60 {
+		renewerConfig.EarlyRenewDays = 30
+	}
+
 	//Create an Auto renew object
 	thisRenewer := AutoRenewer{
 		ConfigFilePath:    config,
@@ -137,7 +141,7 @@ func NewAutoRenewer(config string, certFolder string, renewCheckInterval int64, 
 		AcmeHandler:       AcmeHandler,
 		RenewerConfig:     &renewerConfig,
 		RenewTickInterval: renewCheckInterval,
-		EarlyRenewDays:    earlyRenewDays,
+		EarlyRenewDays:    renewerConfig.EarlyRenewDays,
 		Logger:            logger,
 	}
 
@@ -154,7 +158,7 @@ func NewAutoRenewer(config string, certFolder string, renewCheckInterval int64, 
 		if err := thisRenewer.saveRenewConfigToFile(); err != nil { return nil, errors.New("Failed to migrate legacy DNS challenge profiles: " + err.Error()) }
 	}
 
-	thisRenewer.Logf("ACME early renew set to "+fmt.Sprint(earlyRenewDays)+" days and check interval set to "+fmt.Sprint(renewCheckInterval)+" seconds", nil)
+	thisRenewer.Logf("ACME early renew set to "+fmt.Sprint(thisRenewer.EarlyRenewDays)+" days and check interval set to "+fmt.Sprint(renewCheckInterval)+" seconds", nil)
 
 	if thisRenewer.RenewerConfig.Enabled {
 		//Start the renew ticker
@@ -759,8 +763,43 @@ func (a *AutoRenewer) HandleRenewPolicy(w http.ResponseWriter, r *http.Request) 
 
  // HandleGetEarlyRenewDays exposes the active renewal lead time to the UI.
 func (a *AutoRenewer) HandleGetEarlyRenewDays(w http.ResponseWriter, r *http.Request) {
-	js, _ := json.Marshal(a.EarlyRenewDays)
-	utils.SendJSONResponse(w, string(js))
+	if r.Method == http.MethodGet {
+		js, _ := json.Marshal(a.EarlyRenewDays)
+		utils.SendJSONResponse(w, string(js))
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "405 - Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	if err := r.ParseForm(); err != nil {
+		utils.SendErrorResponse(w, "Invalid renewal lead time")
+		return
+	}
+	days, err := strconv.Atoi(r.Form.Get("days"))
+	if err != nil {
+		utils.SendErrorResponse(w, "Invalid renewal lead time")
+		return
+	}
+	switch days {
+	case 10, 15, 30, 45, 60:
+	default:
+		utils.SendErrorResponse(w, "Renewal lead time must be 10, 15, 30, 45 or 60 days")
+		return
+	}
+
+	previousDays := a.EarlyRenewDays
+	a.EarlyRenewDays = days
+	a.RenewerConfig.EarlyRenewDays = days
+	if err := a.saveRenewConfigToFile(); err != nil {
+		a.EarlyRenewDays = previousDays
+		a.RenewerConfig.EarlyRenewDays = previousDays
+		utils.SendErrorResponse(w, "Failed to save renewal lead time: "+err.Error())
+		return
+	}
+	a.Logf("ACME early renew set to "+fmt.Sprint(days)+" days", nil)
+	utils.SendOK(w)
 }
 
 func (a *AutoRenewer) HandleRenewNow(w http.ResponseWriter, r *http.Request) {
@@ -789,6 +828,56 @@ func (a *AutoRenewer) HandleRenewNow(w http.ResponseWriter, r *http.Request) {
 
 	js, _ := json.Marshal(message)
 	utils.SendJSONResponse(w, string(js))
+}
+
+// HandleRenewNowLive streams renewal output using the same event format as certificate acquisition.
+func (a *AutoRenewer) HandleRenewNowLive(w http.ResponseWriter, r *http.Request) {
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		http.Error(w, "Streaming is not supported", http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache, no-transform")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+
+	var writeMu sync.Mutex
+	sendEvent := func(event, message string) {
+		writeMu.Lock()
+		defer writeMu.Unlock()
+		if r.Context().Err() != nil { return }
+		message = strings.ReplaceAll(message, "\r", "")
+		for _, line := range strings.Split(message, "\n") {
+			_, _ = fmt.Fprintf(w, "event: %s\ndata: %s\n", event, line)
+		}
+		_, _ = fmt.Fprint(w, "\n")
+		flusher.Flush()
+	}
+	ctx := context.WithValue(r.Context(), acmeLogCallbackKey{}, func(line string) { sendEvent("log", line) })
+	sendEvent("log", "Starting manual ACME renewal.")
+
+	scope, _ := utils.GetPara(r, "scope")
+	var renewedDomains []string
+	var err error
+	switch scope {
+	case "all":
+		renewedDomains, err = a.checkAndRenewCertificatesContext(ctx, true, nil)
+	case "selected":
+		renewedDomains, err = a.checkAndRenewCertificatesContext(ctx, false, a.RenewerConfig.FilesToRenew)
+	default:
+		renewedDomains, err = a.checkAndRenewCertificatesContext(ctx, a.RenewerConfig.RenewAll, a.RenewerConfig.FilesToRenew)
+	}
+	if r.Context().Err() != nil { return }
+	if err != nil {
+		if errors.Is(err, context.Canceled) { sendEvent("cancelled", "Renewal cancelled.") } else { sendEvent("error", err.Error()) }
+		return
+	}
+	if len(renewedDomains) == 0 {
+		sendEvent("success", "All certificates are up-to-date.")
+	} else {
+		sendEvent("success", "The following certificates have been renewed: "+strings.Join(renewedDomains, ", "))
+	}
 }
 
 // HandleAutoRenewEnable get and set the auto renew enable state
@@ -871,6 +960,10 @@ func (a *AutoRenewer) CheckAndRenewCertificates() ([]string, error) {
 }
 
 func (a *AutoRenewer) checkAndRenewCertificates(renewAll bool, filesToRenew []string) ([]string, error) {
+	return a.checkAndRenewCertificatesContext(context.Background(), renewAll, filesToRenew)
+}
+
+func (a *AutoRenewer) checkAndRenewCertificatesContext(ctx context.Context, renewAll bool, filesToRenew []string) ([]string, error) {
 	certFolder := a.CertFolder
 	files, err := os.ReadDir(certFolder)
 	if err != nil {
@@ -933,7 +1026,7 @@ func (a *AutoRenewer) checkAndRenewCertificates(renewAll bool, filesToRenew []st
 		}
 	}
 
-	return a.renewExpiredDomains(expiredCertList)
+	return a.renewExpiredDomainsContext(ctx, expiredCertList)
 }
 
 // Close the auto renewer
@@ -946,9 +1039,14 @@ func (a *AutoRenewer) Close() {
 // Renew the certificate by filename extract all DNS name from the
 // certificate and renew them one by one by calling to the acmeHandler
 func (a *AutoRenewer) renewExpiredDomains(certs []*ExpiredCerts) ([]string, error) {
+	return a.renewExpiredDomainsContext(context.Background(), certs)
+}
+
+func (a *AutoRenewer) renewExpiredDomainsContext(ctx context.Context, certs []*ExpiredCerts) ([]string, error) {
 	renewedCertFiles := []string{}
 	for _, expiredCert := range certs {
-		a.Logf("Renewing "+expiredCert.Filepath+" (Might take a few minutes)", nil)
+		if err := ctx.Err(); err != nil { return renewedCertFiles, err }
+		a.logRenewal(ctx, "Renewing "+expiredCert.Filepath+" (Might take a few minutes)", nil)
 		fileName := filepath.Base(expiredCert.Filepath)
 		certName := fileName[:len(fileName)-len(filepath.Ext(fileName))]
 
@@ -956,10 +1054,10 @@ func (a *AutoRenewer) renewExpiredDomains(certs []*ExpiredCerts) ([]string, erro
 		certInfoFilename := fmt.Sprintf("%s/%s.json", filepath.Dir(expiredCert.Filepath), certName)
 		certInfo, err := LoadCertInfoJSON(certInfoFilename)
 		if err != nil {
-			a.Logf("Renew "+certName+"certificate error, can't get the ACME detail for certificate, trying org section as ca", err)
+			a.logRenewal(ctx, "Renew "+certName+"certificate error, can't get the ACME detail for certificate, trying org section as ca", err)
 
 			if CAName, extractErr := ExtractIssuerNameFromPEM(expiredCert.Filepath); extractErr != nil {
-				a.Logf("Extract issuer name for cert error, using default ca", err)
+				a.logRenewal(ctx, "Extract issuer name for cert error, using default ca", err)
 				certInfo = &CertificateInfoJSON{}
 			} else {
 				certInfo = &CertificateInfoJSON{AcmeName: CAName}
@@ -982,9 +1080,9 @@ func (a *AutoRenewer) renewExpiredDomains(certs []*ExpiredCerts) ([]string, erro
 		sanDomains, errSan := ExtractDomainsFromPEM(expiredCert.Filepath)
 		if errSan == nil && len(sanDomains) > 0 {
 			expiredCert.Domains = sanDomains
-			a.Logf("Using SANs from PEM for renewal: "+strings.Join(sanDomains, ","), nil)
+			a.logRenewal(ctx, "Using SANs from PEM for renewal: "+strings.Join(sanDomains, ","), nil)
 		} else {
-			a.Logf("Could not extract SANs from PEM for "+fileName+", using original domains", errSan)
+			a.logRenewal(ctx, "Could not extract SANs from PEM for "+fileName+", using original domains", errSan)
 		}
 
 		// Both issuer and DNS challenge are selected by stable profile IDs.
@@ -998,16 +1096,26 @@ func (a *AutoRenewer) renewExpiredDomains(certs []*ExpiredCerts) ([]string, erro
 			disableRecursiveNssCheck = profile.DisableRecursiveNssCheck
 			disableAuthoritativeNssCheck = profile.DisableAuthoritativeNssCheck
 		}
-		_, err = a.AcmeHandler.ObtainCertWithProfile(expiredCert.Domains, certName, authority.Email, authority.Type, authority.URL, authority.SkipTLS, useDNS, certInfo.PropTimeout, dnsServers, disableRecursiveNssCheck, disableAuthoritativeNssCheck, authority.ID, dnsProfileID)
+		_, err = a.AcmeHandler.ObtainCertWithProfileContext(ctx, expiredCert.Domains, certName, authority.Email, authority.Type, authority.URL, authority.SkipTLS, useDNS, certInfo.PropTimeout, dnsServers, disableRecursiveNssCheck, disableAuthoritativeNssCheck, authority.ID, dnsProfileID)
 		if err != nil {
-			a.Logf("Renew "+fileName+"("+strings.Join(expiredCert.Domains, ",")+") failed", err)
+			a.logRenewal(ctx, "Renew "+fileName+"("+strings.Join(expiredCert.Domains, ",")+") failed", err)
 		} else {
-			a.Logf("Successfully renewed "+filepath.Base(expiredCert.Filepath), nil)
+			a.logRenewal(ctx, "Successfully renewed "+filepath.Base(expiredCert.Filepath), nil)
 			renewedCertFiles = append(renewedCertFiles, filepath.Base(expiredCert.Filepath))
 		}
 	}
 
 	return renewedCertFiles, nil
+}
+
+
+func (a *AutoRenewer) logRenewal(ctx context.Context, message string, err error) {
+	a.Logf(message, err)
+	if callback, ok := ctx.Value(acmeLogCallbackKey{}).(func(string)); ok {
+		line := message
+		if err != nil { line += ": " + err.Error() }
+		callback(line)
+	}
 }
 
 // Write the current renewer config to file
