@@ -25,6 +25,7 @@ import (
 
 type AutoRenewConfig struct {
 	Enabled                         bool
+	EarlyRenewDays                  int `json:"earlyRenewDays"`
 	LegacyEmail                     string `json:"Email,omitempty"`
 	RenewAll                        bool
 	FilesToRenew                    []string
@@ -130,6 +131,10 @@ func NewAutoRenewer(config string, certFolder string, renewCheckInterval int64, 
 		return nil, errors.New("Malformed acme config file: " + err.Error())
 	}
 
+	if renewerConfig.EarlyRenewDays != 10 && renewerConfig.EarlyRenewDays != 15 && renewerConfig.EarlyRenewDays != 30 && renewerConfig.EarlyRenewDays != 45 && renewerConfig.EarlyRenewDays != 60 {
+		renewerConfig.EarlyRenewDays = 30
+	}
+
 	//Create an Auto renew object
 	thisRenewer := AutoRenewer{
 		ConfigFilePath:    config,
@@ -137,7 +142,7 @@ func NewAutoRenewer(config string, certFolder string, renewCheckInterval int64, 
 		AcmeHandler:       AcmeHandler,
 		RenewerConfig:     &renewerConfig,
 		RenewTickInterval: renewCheckInterval,
-		EarlyRenewDays:    earlyRenewDays,
+		EarlyRenewDays:    renewerConfig.EarlyRenewDays,
 		Logger:            logger,
 	}
 
@@ -154,7 +159,7 @@ func NewAutoRenewer(config string, certFolder string, renewCheckInterval int64, 
 		if err := thisRenewer.saveRenewConfigToFile(); err != nil { return nil, errors.New("Failed to migrate legacy DNS challenge profiles: " + err.Error()) }
 	}
 
-	thisRenewer.Logf("ACME early renew set to "+fmt.Sprint(earlyRenewDays)+" days and check interval set to "+fmt.Sprint(renewCheckInterval)+" seconds", nil)
+	thisRenewer.Logf("ACME early renew set to "+fmt.Sprint(thisRenewer.EarlyRenewDays)+" days and check interval set to "+fmt.Sprint(renewCheckInterval)+" seconds", nil)
 
 	if thisRenewer.RenewerConfig.Enabled {
 		//Start the renew ticker
@@ -759,8 +764,39 @@ func (a *AutoRenewer) HandleRenewPolicy(w http.ResponseWriter, r *http.Request) 
 
  // HandleGetEarlyRenewDays exposes the active renewal lead time to the UI.
 func (a *AutoRenewer) HandleGetEarlyRenewDays(w http.ResponseWriter, r *http.Request) {
-	js, _ := json.Marshal(a.EarlyRenewDays)
-	utils.SendJSONResponse(w, string(js))
+	if r.Method == http.MethodGet {
+		js, _ := json.Marshal(a.EarlyRenewDays)
+		utils.SendJSONResponse(w, string(js))
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "405 - Method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+
+	days, err := utils.PostInt(r, "days")
+	if err != nil {
+		utils.SendErrorResponse(w, "Invalid renewal lead time")
+		return
+	}
+	switch days {
+	case 10, 15, 30, 45, 60:
+	default:
+		utils.SendErrorResponse(w, "Renewal lead time must be 10, 15, 30, 45 or 60 days")
+		return
+	}
+
+	previousDays := a.EarlyRenewDays
+	a.EarlyRenewDays = days
+	a.RenewerConfig.EarlyRenewDays = days
+	if err := a.saveRenewConfigToFile(); err != nil {
+		a.EarlyRenewDays = previousDays
+		a.RenewerConfig.EarlyRenewDays = previousDays
+		utils.SendErrorResponse(w, "Failed to save renewal lead time: "+err.Error())
+		return
+	}
+	a.Logf("ACME early renew set to "+fmt.Sprint(days)+" days", nil)
+	utils.SendOK(w)
 }
 
 func (a *AutoRenewer) HandleRenewNow(w http.ResponseWriter, r *http.Request) {
