@@ -645,7 +645,8 @@
                 acmeLogAutoCloseTimer = window.setTimeout(updateAutoCloseCountdown, 1000);
                 if (typeof options.onSuccess === "function") options.onSuccess(message);
             } else {
-                action.textContent = "Close";
+                action.classList.add("acme-log-cancel");
+                action.innerHTML = '<i class="times icon" aria-hidden="true"></i> Close';
                 if (state === "cancelled") msgbox("ACME operation cancelled", false, 6000);
                 else msgbox(message, false, 12000);
             }
