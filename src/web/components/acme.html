@@ -592,7 +592,7 @@
             msgbox("An ACME operation is already in progress.", false, 5000);
             return;
         }
-        if (acmeLogAutoCloseTimer !== null) { clearInterval(acmeLogAutoCloseTimer); acmeLogAutoCloseTimer = null; }
+        if (acmeLogAutoCloseTimer !== null) { clearTimeout(acmeLogAutoCloseTimer); acmeLogAutoCloseTimer = null; }
         activeACMELogFinished = false;
         var operationID = ++activeACMELogID;
         var output = overlay.querySelector("#acmeLiveLogOutput");
@@ -613,7 +613,7 @@
             output.scrollTop = output.scrollHeight;
         }
         function closeDialog() {
-            if (acmeLogAutoCloseTimer !== null) { clearInterval(acmeLogAutoCloseTimer); acmeLogAutoCloseTimer = null; }
+            if (acmeLogAutoCloseTimer !== null) { clearTimeout(acmeLogAutoCloseTimer); acmeLogAutoCloseTimer = null; }
             overlay.classList.remove("visible");
         }
         function finish(state, message) {
@@ -626,13 +626,23 @@
             activeACMELogController = null;
             if (state === "success") {
                 action.classList.add("acme-log-success");
-                var secondsRemaining = 5;
-                action.innerHTML = '<i class="check icon" aria-hidden="true"></i> Close (' + secondsRemaining + ')';
-                acmeLogAutoCloseTimer = setInterval(function() {
-                    secondsRemaining--;
-                    if (!overlay.classList.contains("visible") || secondsRemaining <= 0) { closeDialog(); return; }
+                var closeAt = Date.now() + 5000;
+                action.innerHTML = '<i class="check icon" aria-hidden="true"></i> Close (5)';
+                function updateAutoCloseCountdown() {
+                    if (!overlay.classList.contains("visible")) {
+                        closeDialog();
+                        return;
+                    }
+                    var remainingMs = closeAt - Date.now();
+                    if (remainingMs <= 0) {
+                        closeDialog();
+                        return;
+                    }
+                    var secondsRemaining = Math.ceil(remainingMs / 1000);
                     action.innerHTML = '<i class="check icon" aria-hidden="true"></i> Close (' + secondsRemaining + ')';
-                }, 1000);
+                    acmeLogAutoCloseTimer = window.setTimeout(updateAutoCloseCountdown, Math.min(1000, remainingMs));
+                }
+                acmeLogAutoCloseTimer = window.setTimeout(updateAutoCloseCountdown, 1000);
                 if (typeof options.onSuccess === "function") options.onSuccess(message);
             } else {
                 action.textContent = "Close";
