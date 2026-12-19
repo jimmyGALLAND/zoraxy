@@ -168,7 +168,6 @@ func startZoraxy() (*process, error) {
 		"-cfgupgrade=" + getenv("CFGUPGRADE", "true"),
 		"-db=" + getenv("DB", "auto"),
 		"-docker=" + getenv("DOCKER", "true"),
-		"-earlyrenew=" + getenv("EARLYRENEW", "30"),
 		"-enablelog=" + getenv("ENABLELOG", "true"),
 		"-fastgeoip=" + getenv("FASTGEOIP", "false"),
 		"-mdns=" + getenv("MDNS", "true"),
