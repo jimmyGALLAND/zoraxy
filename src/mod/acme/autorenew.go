@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"strconv"
 	"time"
 
 	"imuslab.com/zoraxy/mod/info/logger"
@@ -774,7 +775,11 @@ func (a *AutoRenewer) HandleGetEarlyRenewDays(w http.ResponseWriter, r *http.Req
 		return
 	}
 
-	days, err := utils.PostInt(r, "days")
+	if err := r.ParseForm(); err != nil {
+		utils.SendErrorResponse(w, "Invalid renewal lead time")
+		return
+	}
+	days, err := strconv.Atoi(r.Form.Get("days"))
 	if err != nil {
 		utils.SendErrorResponse(w, "Invalid renewal lead time")
 		return
