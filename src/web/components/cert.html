@@ -179,10 +179,61 @@
         </div>
         <button class="ui basic button" onclick="initManagedDomainCertificateList();"><i class="green refresh icon"></i> Refresh List</button>
     </div>
+    <div class="ui divider"></div>
+    <div class="ui form" id="acmeRenewThresholdSettings" style="max-width: 520px; margin: 1.5rem 0;">
+        <h3>Automatic certificate renewal</h3>
+        <div class="field">
+            <label for="acmeEarlyRenewDaysSelect">Renew certificates before expiration</label>
+            <select class="ui fluid dropdown" id="acmeEarlyRenewDaysSelect">
+                <option value="10">10 jours</option>
+                <option value="15">15 jours</option>
+                <option value="30">1 mois</option>
+                <option value="45">45 jours</option>
+                <option value="60">2 mois</option>
+            </select>
+            <small>Certificates will become eligible for automatic renewal when their remaining validity reaches this threshold. The check interval is configured separately.</small>
+        </div>
+        <div id="acmeEarlyRenewDaysStatus" role="status" aria-live="polite" style="display:none; margin-top:.5rem;"></div>
+    </div>
 </div>
 <script>
     var uploadPendingPublicKey = undefined;
     var uploadPendingPrivateKey = undefined;
+
+    function loadACMERenewThreshold() {
+        var selector = $("#acmeEarlyRenewDaysSelect");
+        selector.dropdown();
+        $.get("/api/acme/autoRenew/earlyRenewDays", function(days) {
+            selector.dropdown("set selected", String(days || 30));
+        }).fail(function() {
+            selector.dropdown("set selected", "30");
+        });
+        selector.off("change.acmeRenewThreshold").on("change.acmeRenewThreshold", function() {
+            var days = parseInt($(this).val(), 10);
+            var status = $("#acmeEarlyRenewDaysStatus");
+            status.removeClass("positive negative").hide();
+            $.cjax({
+                url: "/api/acme/autoRenew/earlyRenewDays",
+                method: "POST",
+                data: { days: days },
+                success: function(response) {
+                    if (response && response.error !== undefined) {
+                        status.addClass("negative").text(response.error).show();
+                        return;
+                    }
+                    status.addClass("positive").text("Renewal threshold saved.").show();
+                    if (typeof window.initManagedDomainCertificateList === "function") {
+                        window.initManagedDomainCertificateList();
+                    }
+                },
+                error: function() {
+                    status.addClass("negative").text("Failed to save renewal threshold.").show();
+                    loadACMERenewThreshold();
+                }
+            });
+        });
+    }
+    loadACMERenewThreshold();
 
     function getPossibleCommonNameFromSelectedCertificate(){
         const fileInput = document.getElementById('pubkeySelector');
