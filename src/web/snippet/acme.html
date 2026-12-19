@@ -989,6 +989,15 @@
     var acmeLogDialog = null;
     var acmeLogController = null;
     var acmeLogFinished = false;
+    var acmeLogAutoCloseTimer = null;
+
+    function closeACMELogDialog() {
+      if (acmeLogAutoCloseTimer !== null) {
+        clearInterval(acmeLogAutoCloseTimer);
+        acmeLogAutoCloseTimer = null;
+      }
+      if (acmeLogDialog) acmeLogDialog.classList.remove("visible");
+    }
 
     function ensureACMELogDialog() {
       var doc = parent.document;
@@ -1008,7 +1017,9 @@
           #acmeLiveLogBody { overflow:auto; }
           #acmeLiveLogOutput { box-sizing:border-box; height:min(52vh,440px); overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; padding:12px; margin:0; border:1px solid var(--divider_color, rgba(0,0,0,.2)); border-radius:4px; background:rgba(127,127,127,.13); color:inherit; font:12px/1.5 monospace; }
           #acmeLiveLogFooter { display:flex; justify-content:flex-end; border-top:1px solid var(--divider_color, rgba(0,0,0,.15)); }
-          #acmeLiveLogAction { cursor:pointer; padding:9px 18px; border:1px solid var(--divider_color, #aaa); border-radius:4px; background:transparent; color:inherit; font:inherit; }
+          #acmeLiveLogAction { cursor:pointer; padding:9px 18px; border:1px solid var(--divider_color, #aaa); border-radius:4px; background:transparent; color:inherit; font:inherit; font-weight:600; }
+          #acmeLiveLogAction.acme-log-cancel { border:1px solid #db2828; color:#db2828; }
+          #acmeLiveLogAction.acme-log-success { border:1px solid #21ba45; color:#21ba45; }
           #acmeLiveLogAction:disabled { opacity:.55; cursor:wait; }
           body.darkTheme #acmeLiveLogDialog { background:var(--theme_bg_primary, #202124); color:var(--text_color, #eee); }
         `;
@@ -1038,17 +1049,35 @@
       var status = acmeLogDialog.querySelector("#acmeLiveLogStatus");
       status.textContent = (state === "success" ? "✓ " : state === "cancelled" ? " " : "⚠ ") + message;
       var action = acmeLogDialog.querySelector("#acmeLiveLogAction");
-      action.textContent = "Close";
       action.disabled = false;
-      action.onclick = function() { acmeLogDialog.classList.remove("visible"); };
+      action.classList.remove("acme-log-cancel", "acme-log-success");
+      action.onclick = closeACMELogDialog;
       activeCertificateRequest = null;
       acmeLogController = null;
+      if (acmeLogAutoCloseTimer !== null) {
+        clearInterval(acmeLogAutoCloseTimer);
+        acmeLogAutoCloseTimer = null;
+      }
       if (state === "success") {
+        action.classList.add("acme-log-success");
+        var secondsRemaining = 5;
+        action.innerHTML = '<i class="check icon" aria-hidden="true"></i> Close (' + secondsRemaining + ')';
+        acmeLogAutoCloseTimer = setInterval(function() {
+          secondsRemaining--;
+          if (!acmeLogDialog || !acmeLogDialog.classList.contains("visible") || secondsRemaining <= 0) {
+            closeACMELogDialog();
+            return;
+          }
+          action.innerHTML = '<i class="check icon" aria-hidden="true"></i> Close (' + secondsRemaining + ')';
+        }, 1000);
         parent.msgbox("Certificate obtained successfully");
         if (parent.initManagedDomainCertificateList) parent.initManagedDomainCertificateList();
-      } else if (state === "cancelled") {
-        parent.msgbox("Certificate request cancelled", false, 6000);
       } else {
+        action.textContent = "Close";
+      }
+      if (state === "cancelled") {
+        parent.msgbox("Certificate request cancelled", false, 6000);
+      } else if (state !== "success") {
         parent.msgbox(message, false, 12000);
       }
       if (callback) callback(state === "success");
@@ -1122,8 +1151,14 @@
       acmeLogFinished = false;
       overlay.querySelector("#acmeLiveLogOutput").textContent = "";
       overlay.querySelector("#acmeLiveLogStatus").textContent = "Running Lego ACME procedure…";
+      if (acmeLogAutoCloseTimer !== null) {
+        clearInterval(acmeLogAutoCloseTimer);
+        acmeLogAutoCloseTimer = null;
+      }
       var action = overlay.querySelector("#acmeLiveLogAction");
-      action.textContent = "Cancel";
+      action.classList.remove("acme-log-success");
+      action.classList.add("acme-log-cancel");
+      action.innerHTML = '<i class="times icon" aria-hidden="true"></i> Cancel';
       action.disabled = false;
       action.onclick = function() {
         if (!acmeLogFinished && acmeLogController) {
