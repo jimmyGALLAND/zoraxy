@@ -594,7 +594,7 @@
                 touchDragPreview = touchDrag.item.clone(false)
                     .removeClass("touch-dragging selected alt-list-open")
                     .addClass("acme-renew-touch-preview")
-                    .appendTo("body");
+                    .appendTo("#acme");
                 touchDragPreview.find(".acme-renew-alt-list").remove();
                 positionTouchDragPreview(touchDrag.startX, touchDrag.startY);
             }, 220);
