@@ -688,3 +688,35 @@ func TestParseOIDCACRClaimRequest(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeOIDCPrompt(t *testing.T) {
+	tests := []struct {
+		name string
+		raw string
+		want string
+		wantErr bool
+	}{
+		{name: "omitted prompt", raw: "", wantErr: true},
+		{name: "none", raw: "none", want: "none"},
+		{name: "login", raw: "login", want: "login"},
+		{name: "consent", raw: "consent", want: ""},
+		{name: "select account", raw: "select_account", want: "login"},
+		{name: "login and consent", raw: "login consent", want: "login"},
+		{name: "select account and consent", raw: "select_account consent", want: "login"},
+		{name: "none cannot be combined", raw: "none login", wantErr: true},
+		{name: "unknown prompt", raw: "create", wantErr: true},
+		{name: "duplicate prompt value", raw: "login login", wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := normalizeOIDCPrompt(test.raw)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("normalizeOIDCPrompt(%q) error = %v, wantErr %v", test.raw, err, test.wantErr)
+			}
+			if err == nil && got != test.want {
+				t.Fatalf("normalizeOIDCPrompt(%q) = %q, want %q", test.raw, got, test.want)
+			}
+		})
+	}
+}
+
