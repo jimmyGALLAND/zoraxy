@@ -579,3 +579,112 @@ func TestNormalizeOIDCRedirectURIs(t *testing.T) {
 		})
 	}
 }
+
+func TestParseOIDCEssentialClaims(t *testing.T) {
+	required, err := parseOIDCEssentialClaims(`{"id_token":{"acr":{"essential":true},"amr":{"essential":true},"auth_time":{"essential":true}}}`)
+	if err != nil {
+		t.Fatalf("parse essential claims: %v", err)
+	}
+	for _, name := range []string{"acr", "amr", "auth_time"} {
+		if !required[name] {
+			t.Errorf("expected %q to be required", name)
+		}
+	}
+	if _, err := parseOIDCEssentialClaims(`{"id_token":{"email":{"essential":true}}}`); err == nil {
+		t.Fatal("expected unsupported essential claim to be rejected")
+	}
+	if _, err := parseOIDCEssentialClaims(`{"id_token":[]}`); err == nil {
+		t.Fatal("expected malformed ID Token claim request to be rejected")
+	}
+}
+
+func TestOIDCSessionSatisfiesACR(t *testing.T) {
+	session := &GatewaySession{AuthContext: "urn:celjim:auth:multi-factor"}
+	if !oidcSessionSatisfiesACR(session, []string{"urn:celjim:auth:password", "urn:celjim:auth:multi-factor"}) {
+		t.Fatal("expected one matching requested ACR to be accepted")
+	}
+	if oidcSessionSatisfiesACR(session, []string{"urn:celjim:auth:phishing-resistant"}) {
+		t.Fatal("unexpectedly accepted an ACR not established by the session")
+	}
+	if oidcSessionSatisfiesACR(nil, []string{"urn:celjim:auth:password"}) {
+		t.Fatal("unexpectedly accepted a missing session")
+	}
+}
+
+func TestOIDCEssentialAuthenticationClaims(t *testing.T) {
+	session := &GatewaySession{AuthContext: "urn:celjim:auth:password", AuthMethods: []string{"pwd"}, AuthTime: time.Now().Unix()}
+	required := map[string]bool{"acr": true, "amr": true, "auth_time": true}
+	if !oidcSessionSatisfiesEssentialClaims(session, required) {
+		t.Fatal("expected complete authentication claims to satisfy request")
+	}
+	session.AuthMethods = nil
+	if oidcSessionSatisfiesEssentialClaims(session, required) {
+		t.Fatal("expected missing amr to fail essential claim request")
+	}
+}
+
+func TestOIDCClaimScopeFiltering(t *testing.T) {
+	tests := []struct {
+		claim string
+		scope string
+		want  bool
+	}{
+		{"name", "openid profile", true},
+		{"name", "openid email", false},
+		{"email_verified", "openid email", true},
+		{"email_verified", "openid profile", false},
+		{"phone_number", "openid phone", true},
+		{"phone_number_verified", "openid email", false},
+		{"address", "openid address", true},
+		{"address", "openid profile", false},
+		{"my_custom_claim", "openid", true},
+	}
+	for _, test := range tests {
+		if got := oidcClaimAllowedByScope(test.claim, test.scope); got != test.want {
+			t.Errorf("oidcClaimAllowedByScope(%q, %q) = %t, want %t", test.claim, test.scope, got, test.want)
+		}
+	}
+	if !validOIDCScope("openid address") {
+		t.Fatal("address scope should be accepted")
+	}
+	if validOIDCScope("openid unknown") {
+		t.Fatal("unknown scope should be rejected")
+	}
+}
+
+
+func TestParseOIDCACRClaimRequest(t *testing.T) {
+	tests := []struct {
+		name string
+		raw string
+		want []string
+		wantErr bool
+	}{
+		{name: "single ACR value", raw: `{"id_token":{"acr":{"value":"urn:celjim:auth:phishing-resistant"}}}`, want: []string{"urn:celjim:auth:phishing-resistant"}},
+		{name: "multiple ACR values", raw: `{"id_token":{"acr":{"values":["urn:celjim:auth:password","urn:celjim:auth:multi-factor"]}}}`, want: []string{"urn:celjim:auth:password", "urn:celjim:auth:multi-factor"}},
+		{name: "empty request", raw: `{}`},
+		{name: "reject both value forms", raw: `{"id_token":{"acr":{"value":"a","values":["b"]}}}`, wantErr: true},
+		{name: "reject empty values", raw: `{"id_token":{"acr":{"values":[]}}}`, wantErr: true},
+		{name: "reject unsupported UserInfo claims", raw: `{"userinfo":{"email":{"essential":true}}}`, wantErr: true},
+		{name: "reject unsupported ID Token claim", raw: `{"id_token":{"email":{"essential":false}}}`, wantErr: true},
+		{name: "reject value constraint on amr", raw: `{"id_token":{"amr":{"value":"pwd"}}}`, wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := parseOIDCACRClaimRequest(test.raw)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("parseOIDCACRClaimRequest() error = %v, wantErr %v", err, test.wantErr)
+			}
+			if err == nil {
+				if len(got) != len(test.want) {
+					t.Fatalf("parseOIDCACRClaimRequest() = %#v, want %#v", got, test.want)
+				}
+				for i := range got {
+					if got[i] != test.want[i] {
+						t.Fatalf("parseOIDCACRClaimRequest() = %#v, want %#v", got, test.want)
+					}
+				}
+			}
+		})
+	}
+}

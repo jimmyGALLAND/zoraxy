@@ -540,7 +540,14 @@
 						invalid = true; return false;
 					}
 					customNames.add(name);
-					if(value !== '') claims[name] = value;
+					if(value !== '') {
+						const trimmed = value.trim();
+						try {
+							claims[name] = JSON.parse(trimmed);
+						} catch (e) {
+							claims[name] = value;
+						}
+					}
 				});
 				if(invalid){ notify('Custom claim names must be unique and must not conflict with standard or protocol claims.', false); return null; }
 				return claims;

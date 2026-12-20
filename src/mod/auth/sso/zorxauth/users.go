@@ -385,6 +385,7 @@ var reservedOIDCCustomClaims = map[string]struct{}{
 	"iss": {}, "sub": {}, "aud": {}, "exp": {}, "iat": {}, "nbf": {}, "jti": {},
 	"nonce": {}, "azp": {}, "auth_time": {}, "at_hash": {}, "c_hash": {},
 	"token_use": {}, "scope": {}, "email": {}, "email_verified": {},
+	"phone_number": {}, "phone_number_verified": {},
 	"preferred_username": {}, "amr": {}, "acr": {},
 }
 

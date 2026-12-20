@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"strconv"
 	"sync"
 	"time"
 
@@ -377,7 +378,7 @@ func (p *oidcProvider) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 		"token_endpoint": issuer + "/oidc/token", "userinfo_endpoint": issuer + "/oidc/userinfo",
 		"jwks_uri": issuer + "/oidc/jwks", "end_session_endpoint": issuer + "/oidc/logout", "response_types_supported": []string{"code"},
 		"subject_types_supported": []string{"public"}, "id_token_signing_alg_values_supported": []string{"RS256"},
-		"scopes_supported": []string{"openid", "profile", "email"},
+		"scopes_supported": []string{"openid", "profile", "email", "phone", "address"},
 		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post"},
 		"code_challenge_methods_supported": []string{"S256"},
 		"grant_types_supported": []string{"authorization_code"},
@@ -516,11 +517,74 @@ func (p *oidcProvider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "state is required", http.StatusBadRequest)
 		return
 	}
+	for _, name := range []string{"acr_values", "max_age", "claims"} {
+		if values, exists := q[name]; exists && len(values) != 1 {
+			http.Error(w, "duplicated authorization parameter: "+name, http.StatusBadRequest)
+			return
+		}
+	}
+	requestedACR := strings.Fields(q.Get("acr_values"))
+	if values, exists := q["acr_values"]; exists && (len(requestedACR) == 0 || len(values[0]) > 4096) {
+		http.Error(w, "invalid acr_values authorization parameter", http.StatusBadRequest)
+		return
+	}
+	maxAge := int64(-1)
+	if rawMaxAge, exists := q["max_age"]; exists {
+		parsed, parseErr := strconv.ParseInt(rawMaxAge[0], 10, 64)
+		if parseErr != nil || parsed < 0 {
+			http.Error(w, "invalid max_age authorization parameter", http.StatusBadRequest)
+			return
+		}
+		maxAge = parsed
+	}
+	essentialClaims, claimsErr := parseOIDCEssentialClaims(q.Get("claims"))
+	if claimsErr != nil {
+		http.Error(w, "invalid claims authorization parameter", http.StatusBadRequest)
+		return
+	}
+	requestedClaimACR, claimsErr := parseOIDCACRClaimRequest(q.Get("claims"))
+	if claimsErr != nil {
+		http.Error(w, "unsupported claims authorization parameter: "+claimsErr.Error(), http.StatusBadRequest)
+		return
+	}
+	if len(requestedClaimACR) > 0 && len(requestedACR) > 0 {
+		matched := false
+		for _, acr := range requestedACR {
+			for _, claimACR := range requestedClaimACR {
+				if acr == claimACR { matched = true }
+			}
+		}
+		if !matched {
+			redirectOIDCError(w, r, redirectURI, q.Get("state"), "access_denied", "acr_values conflicts with claims.id_token.acr")
+			return
+		}
+	}
+	prompt := ""
+	if promptValues, exists := q["prompt"]; exists {
+		if len(promptValues) != 1 {
+			http.Error(w, "duplicated prompt authorization parameter", http.StatusBadRequest)
+			return
+		}
+		prompt = strings.TrimSpace(promptValues[0])
+		promptParts := strings.Fields(prompt)
+		if len(promptParts) == 0 || len(promptParts) > 1 || (promptParts[0] != "none" && promptParts[0] != "login") {
+			http.Error(w, "unsupported prompt authorization parameter", http.StatusBadRequest)
+			return
+		}
+	}
 	if p.router.OIDCIssuer() == "" {
 		http.Error(w, "OIDC issuer is not configured", http.StatusServiceUnavailable)
 		return
 	}
 	authenticated, username := p.router.RequestIsAuthenticatedInSSO(w, r)
+	if prompt == "none" && !authenticated {
+		redirectOIDCError(w, r, redirectURI, q.Get("state"), "login_required", "user is not authenticated")
+		return
+	}
+	if prompt == "login" {
+		redirectOIDCLogin(w, r, p.router, true, true)
+		return
+	}
 	if !authenticated {
 		loginURL := "/?redirect=" + url.QueryEscape(absoluteRequestURL(r))
 		http.Redirect(w, r, loginURL, http.StatusSeeOther)
@@ -558,6 +622,22 @@ func (p *oidcProvider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "user no longer exists", http.StatusUnauthorized)
 		return
 	}
+	if maxAge >= 0 && (gatewaySession.AuthTime <= 0 || gatewaySession.AuthTime > time.Now().Unix()+60 || time.Now().Unix()-gatewaySession.AuthTime > maxAge) {
+		if prompt == "none" {
+			redirectOIDCError(w, r, redirectURI, q.Get("state"), "login_required", "authentication is older than max_age")
+		} else {
+			redirectOIDCLogin(w, r, p.router, true, true)
+		}
+		return
+	}
+	if !oidcSessionSatisfiesACR(gatewaySession, requestedACR) || !oidcSessionSatisfiesACR(gatewaySession, requestedClaimACR) {
+		redirectOIDCError(w, r, redirectURI, q.Get("state"), "access_denied", "requested authentication context is not satisfied")
+		return
+	}
+	if !oidcSessionSatisfiesEssentialClaims(gatewaySession, essentialClaims) {
+		redirectOIDCError(w, r, redirectURI, q.Get("state"), "access_denied", "requested essential authentication claim is not available")
+		return
+	}
 	if client.ProxyDomain != "" && !p.router.ValidateUserAccessToHost(username, client.ProxyDomain) {
 		http.Error(w, "access denied", http.StatusForbidden)
 		return
@@ -585,6 +665,33 @@ func (p *oidcProvider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	values.Set("state", q.Get("state"))
 	callback.RawQuery = values.Encode()
 	http.Redirect(w, r, callback.String(), http.StatusFound)
+}
+
+// oidcEmailVerified returns the explicitly configured boolean email_verified claim.
+// The visual user editor stores standard editable claims in OIDCCustomClaims.
+func oidcEmailVerified(user *User) bool {
+	if user == nil {
+		return false
+	}
+	raw, exists := user.OIDCCustomClaims["email_verified"]
+	if !exists {
+		return false
+	}
+	var verified bool
+	return json.Unmarshal(raw, &verified) == nil && verified
+}
+
+// oidcPhoneNumberVerified returns the explicitly configured boolean phone_number_verified claim.
+func oidcPhoneNumberVerified(user *User) bool {
+	if user == nil {
+		return false
+	}
+	raw, exists := user.OIDCCustomClaims["phone_number_verified"]
+	if !exists {
+		return false
+	}
+	var verified bool
+	return json.Unmarshal(raw, &verified) == nil && verified
 }
 
 func (p *oidcProvider) handleToken(w http.ResponseWriter, r *http.Request) {
@@ -702,10 +809,19 @@ func (p *oidcProvider) handleToken(w http.ResponseWriter, r *http.Request) {
 	}
 	if hasOIDCScope(code.Scope, "email") && user.Email != "" {
 		idClaims["email"] = user.Email
-		idClaims["email_verified"] = false
+		idClaims["email_verified"] = oidcEmailVerified(user)
+	}
+	if hasOIDCScope(code.Scope, "phone") {
+		if raw, exists := user.OIDCCustomClaims["phone_number"]; exists {
+			var phoneNumber string
+			if json.Unmarshal(raw, &phoneNumber) == nil && strings.TrimSpace(phoneNumber) != "" {
+				idClaims["phone_number"] = phoneNumber
+				idClaims["phone_number_verified"] = oidcPhoneNumberVerified(user)
+			}
+		}
 	}
 	for name, raw := range user.OIDCCustomClaims {
-		if _, reserved := reservedOIDCCustomClaims[name]; reserved {
+		if _, reserved := reservedOIDCCustomClaims[name]; reserved || !oidcClaimAllowedByScope(name, code.Scope) {
 			continue
 		}
 		var value interface{}
@@ -811,10 +927,19 @@ func (p *oidcProvider) handleUserInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	if hasOIDCScope(scope, "email") && user.Email != "" {
 		response["email"] = user.Email
-		response["email_verified"] = false
+		response["email_verified"] = oidcEmailVerified(user)
+	}
+	if hasOIDCScope(scope, "phone") {
+		if raw, exists := user.OIDCCustomClaims["phone_number"]; exists {
+			var phoneNumber string
+			if json.Unmarshal(raw, &phoneNumber) == nil && strings.TrimSpace(phoneNumber) != "" {
+				response["phone_number"] = phoneNumber
+				response["phone_number_verified"] = oidcPhoneNumberVerified(user)
+			}
+		}
 	}
 	for name, raw := range user.OIDCCustomClaims {
-		if _, reserved := reservedOIDCCustomClaims[name]; reserved {
+		if _, reserved := reservedOIDCCustomClaims[name]; reserved || !oidcClaimAllowedByScope(name, scope) {
 			continue
 		}
 		var value interface{}
@@ -898,6 +1023,189 @@ func validOIDCAccessTokenClaims(claims map[string]interface{}, expectedClientID 
 	return ok && validOIDCScope(scope)
 }
 
+// parseOIDCEssentialClaims extracts essential ID Token claims from the
+// standard OIDC claims request object. Optional claims are handled normally.
+// redirectOIDCLogin clears the current gateway session and starts a fresh
+// interactive login. OIDC-only forcing parameters are removed from the internal
+// continuation URL so the completed login does not immediately trigger itself.
+func redirectOIDCLogin(w http.ResponseWriter, r *http.Request, router *AuthRouter, clearSession, removeMaxAge bool) {
+	if clearSession {
+		if cookie, err := r.Cookie(router.Options.CookieName); err == nil && cookie.Value != "" {
+			router.removeGatewaySession(cookie.Value)
+			http.SetCookie(w, &http.Cookie{
+				Name: router.Options.CookieName, Value: "", Path: "/", HttpOnly: true,
+				Secure: requestScheme(r) == "https", SameSite: http.SameSiteLaxMode,
+				MaxAge: -1, Expires: time.Unix(1, 0),
+			})
+		}
+	}
+	target := *r.URL
+	values := target.Query()
+	values.Del("prompt")
+	if removeMaxAge { values.Del("max_age") }
+	target.RawQuery = values.Encode()
+	continuation := strings.TrimRight(router.OIDCIssuer(), "/") + target.RequestURI()
+	http.Redirect(w, r, "/?redirect="+url.QueryEscape(continuation), http.StatusSeeOther)
+}
+
+// parseOIDCACRClaimRequest handles the supported value/values constraints for
+// claims.id_token.acr. Unsupported UserInfo claim requests are rejected rather
+// than silently ignored.
+func parseOIDCACRClaimRequest(raw string) ([]string, error) {
+	if raw == "" { return nil, nil }
+	var request map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &request); err != nil || request == nil {
+		return nil, errors.New("claims must be a JSON object")
+	}
+	if value, exists := request["userinfo"]; exists {
+		var userInfo map[string]json.RawMessage
+		if err := json.Unmarshal(value, &userInfo); err != nil || userInfo == nil {
+			return nil, errors.New("claims.userinfo must be an object")
+		}
+		if len(userInfo) > 0 {
+			return nil, errors.New("claims.userinfo is not supported")
+		}
+	}
+	var idToken map[string]json.RawMessage
+	if value, exists := request["id_token"]; exists {
+		if err := json.Unmarshal(value, &idToken); err != nil || idToken == nil {
+			return nil, errors.New("claims.id_token must be an object")
+		}
+	}
+	for name, rawClaim := range idToken {
+		if strings.TrimSpace(string(rawClaim)) == "null" { continue }
+		if name != "acr" && name != "amr" && name != "auth_time" {
+			return nil, errors.New("ID Token claim is not supported: " + name)
+		}
+		if name != "acr" {
+			var options map[string]json.RawMessage
+			if err := json.Unmarshal(rawClaim, &options); err != nil || options == nil {
+				return nil, errors.New("invalid ID Token claim request: " + name)
+			}
+			if _, hasValue := options["value"]; hasValue {
+				return nil, errors.New("value constraints are only supported for claims.id_token.acr")
+			}
+			if _, hasValues := options["values"]; hasValues {
+				return nil, errors.New("values constraints are only supported for claims.id_token.acr")
+			}
+			continue
+		}
+		var options map[string]json.RawMessage
+		if err := json.Unmarshal(rawClaim, &options); err != nil || options == nil {
+			return nil, errors.New("claims.id_token.acr must be an object")
+		}
+		if rawValue, exists := options["value"]; exists {
+			var value string
+			if err := json.Unmarshal(rawValue, &value); err != nil || value == "" {
+				return nil, errors.New("claims.id_token.acr.value must be a non-empty string")
+			}
+			if _, hasValues := options["values"]; hasValues {
+				return nil, errors.New("claims.id_token.acr cannot contain both value and values")
+			}
+			return []string{value}, nil
+		}
+		if rawValues, exists := options["values"]; exists {
+			var values []string
+			if err := json.Unmarshal(rawValues, &values); err != nil || len(values) == 0 {
+				return nil, errors.New("claims.id_token.acr.values must be a non-empty string array")
+			}
+			for _, value := range values {
+				if value == "" { return nil, errors.New("claims.id_token.acr.values cannot contain empty values") }
+			}
+			return values, nil
+		}
+	}
+	return nil, nil
+}
+
+func parseOIDCEssentialClaims(raw string) (map[string]bool, error) {
+	required := make(map[string]bool)
+	if raw == "" {
+		return required, nil
+	}
+	if len(raw) > 16*1024 {
+		return nil, errors.New("claims request is too large")
+	}
+	var request map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &request); err != nil || request == nil {
+		return nil, errors.New("claims must be a JSON object")
+	}
+	var idToken map[string]json.RawMessage
+	if value, exists := request["id_token"]; exists {
+		if err := json.Unmarshal(value, &idToken); err != nil || idToken == nil {
+			return nil, errors.New("claims.id_token must be an object")
+		}
+	}
+	for name, rawClaim := range idToken {
+		if strings.TrimSpace(string(rawClaim)) == "null" {
+			continue
+		}
+		var options map[string]interface{}
+		if err := json.Unmarshal(rawClaim, &options); err != nil || options == nil {
+			return nil, errors.New("invalid ID Token claim request: " + name)
+		}
+		essential, _ := options["essential"].(bool)
+		if essential {
+			if name != "acr" && name != "amr" && name != "auth_time" {
+				return nil, errors.New("unsupported essential ID Token claim: " + name)
+			}
+			required[name] = true
+		}
+	}
+	return required, nil
+}
+
+func oidcSessionSatisfiesACR(session *GatewaySession, requested []string) bool {
+	if len(requested) == 0 {
+		return true
+	}
+	if session == nil || session.AuthContext == "" {
+		return false
+	}
+	for _, acr := range requested {
+		if acr == session.AuthContext {
+			return true
+		}
+	}
+	return false
+}
+
+func oidcSessionSatisfiesEssentialClaims(session *GatewaySession, required map[string]bool) bool {
+	if len(required) == 0 {
+		return true
+	}
+	if session == nil {
+		return false
+	}
+	for name := range required {
+		switch name {
+		case "acr":
+			if session.AuthContext == "" { return false }
+		case "amr":
+			if len(session.AuthMethods) == 0 { return false }
+		case "auth_time":
+			if session.AuthTime <= 0 { return false }
+		}
+	}
+	return true
+}
+
+// redirectOIDCError returns authorization errors only to an already validated
+// redirect URI, preserving state so the client can correlate the response.
+func redirectOIDCError(w http.ResponseWriter, r *http.Request, redirectURI, state, code, description string) {
+	callback, err := url.Parse(redirectURI)
+	if err != nil {
+		http.Error(w, "invalid registered redirect URI", http.StatusInternalServerError)
+		return
+	}
+	values := callback.Query()
+	values.Set("error", code)
+	values.Set("error_description", description)
+	values.Set("state", state)
+	callback.RawQuery = values.Encode()
+	http.Redirect(w, r, callback.String(), http.StatusFound)
+}
+
 func validOIDCCodeChallenge(challenge string) bool {
 	if len(challenge) != 43 {
 		return false
@@ -932,6 +1240,25 @@ func stableOIDCSubject(user *User) string {
 	return user.ID
 }
 
+// oidcClaimAllowedByScope prevents standard profile claims from leaking when
+// the relying party did not request the corresponding OIDC scope. Non-standard
+// custom claims retain the existing explicit per-user configuration behavior.
+func oidcClaimAllowedByScope(name, scope string) bool {
+	if isStandardOIDCUserClaim(name) {
+		switch name {
+		case "email_verified", "email":
+			return hasOIDCScope(scope, "email")
+		case "phone_number", "phone_number_verified":
+			return hasOIDCScope(scope, "phone")
+		case "address":
+			return hasOIDCScope(scope, "address")
+		default:
+			return hasOIDCScope(scope, "profile")
+		}
+	}
+	return true
+}
+
 func validOIDCScope(scope string) bool {
 	scopes := strings.Fields(scope)
 	if len(scopes) == 0 || !hasOIDCScope(scope, "openid") {
@@ -939,7 +1266,7 @@ func validOIDCScope(scope string) bool {
 	}
 	seen := make(map[string]bool, len(scopes))
 	for _, item := range scopes {
-		if item != "openid" && item != "profile" && item != "email" {
+		if item != "openid" && item != "profile" && item != "email" && item != "phone" && item != "address" {
 			return false
 		}
 		if seen[item] {
