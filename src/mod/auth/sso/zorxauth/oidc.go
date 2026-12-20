@@ -382,6 +382,7 @@ func (p *oidcProvider) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post"},
 		"code_challenge_methods_supported": []string{"S256"},
 		"grant_types_supported": []string{"authorization_code"},
+		"prompt_values_supported": []string{"none", "login", "consent", "select_account"},
 	})
 }
 
