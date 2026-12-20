@@ -336,6 +336,32 @@
 </div>
 <script>
 
+    // Request a certificate for a newly created proxy using the shared ACME live-log dialog.
+    function requestCertificateForNewProxy(domain, callback) {
+        const startACMELiveLog = window.startACMELiveLog ||
+            (window.parent && window.parent !== window ? window.parent.startACMELiveLog : null);
+
+        if (typeof startACMELiveLog !== "function") {
+            msgbox("The ACME live-log interface is not available. Reload the page and try again.", false, 8000);
+            return;
+        }
+
+        const params = new URLSearchParams({
+            domains: domain,
+            filename: ""
+        });
+
+        startACMELiveLog("/api/acme/obtainCert?" + params.toString(), {
+            title: "Requesting certificate",
+            startMessage: "Running Lego ACME procedure…",
+            initialLog: "Requesting a certificate for: " + domain,
+            successMessage: "Certificate obtained successfully.",
+            onSuccess: function() {
+                if (typeof callback === "function") callback();
+            }
+        });
+    }
+
     //New Proxy Endpoint
     function newProxyEndpoint(){
         let rootname = $("#rootname").val();
@@ -435,10 +461,12 @@
                                 }
                                 console.log("Trying to get a new certificate via ACME");
 
-                                //Request ACME for certificate, see cert.html component
-                                obtainCertificate(rootname, false, defaultCA.trim(), function(){
-                                     // Renew the parent certificate list
-                                    initManagedDomainCertificateList();
+                                // Request ACME through the shared live-log dialog.
+                                requestCertificateForNewProxy(rootname, function(){
+                                    // Refresh the managed certificate list after successful issuance.
+                                    if (typeof initManagedDomainCertificateList === "function") {
+                                        initManagedDomainCertificateList();
+                                    }
                                 });
                             }else{
                                 msgbox("Proxy Endpoint Added");
