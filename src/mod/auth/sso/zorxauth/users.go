@@ -384,6 +384,7 @@ func (ar *AuthRouter) HandleUserCreate(w http.ResponseWriter, r *http.Request) {
 var reservedOIDCCustomClaims = map[string]struct{}{
 	"iss": {}, "sub": {}, "aud": {}, "exp": {}, "iat": {}, "nbf": {}, "jti": {},
 	"nonce": {}, "azp": {}, "auth_time": {}, "at_hash": {}, "c_hash": {},
+	"acr": {}, "amr": {},
 	"token_use": {}, "scope": {}, "email": {}, "email_verified": {},
 	"preferred_username": {},
 }
