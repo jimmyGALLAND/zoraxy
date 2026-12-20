@@ -587,6 +587,20 @@ func (p *oidcProvider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, callback.String(), http.StatusFound)
 }
 
+// oidcEmailVerified returns the explicitly configured boolean email_verified claim.
+// The visual user editor stores standard editable claims in OIDCCustomClaims.
+func oidcEmailVerified(user *User) bool {
+	if user == nil {
+		return false
+	}
+	raw, exists := user.OIDCCustomClaims["email_verified"]
+	if !exists {
+		return false
+	}
+	var verified bool
+	return json.Unmarshal(raw, &verified) == nil && verified
+}
+
 func (p *oidcProvider) handleToken(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -702,7 +716,7 @@ func (p *oidcProvider) handleToken(w http.ResponseWriter, r *http.Request) {
 	}
 	if hasOIDCScope(code.Scope, "email") && user.Email != "" {
 		idClaims["email"] = user.Email
-		idClaims["email_verified"] = false
+		idClaims["email_verified"] = oidcEmailVerified(user)
 	}
 	for name, raw := range user.OIDCCustomClaims {
 		if _, reserved := reservedOIDCCustomClaims[name]; reserved {
@@ -811,7 +825,7 @@ func (p *oidcProvider) handleUserInfo(w http.ResponseWriter, r *http.Request) {
 	}
 	if hasOIDCScope(scope, "email") && user.Email != "" {
 		response["email"] = user.Email
-		response["email_verified"] = false
+		response["email_verified"] = oidcEmailVerified(user)
 	}
 	for name, raw := range user.OIDCCustomClaims {
 		if _, reserved := reservedOIDCCustomClaims[name]; reserved {
