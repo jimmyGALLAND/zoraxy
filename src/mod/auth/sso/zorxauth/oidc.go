@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"strconv"
 	"sync"
 	"time"
 
@@ -974,6 +975,93 @@ func validOIDCAccessTokenClaims(claims map[string]interface{}, expectedClientID 
 	}
 	scope, ok := claims["scope"].(string)
 	return ok && validOIDCScope(scope)
+}
+
+// parseOIDCEssentialClaims extracts essential ID Token claims from the
+// standard OIDC claims request object. Optional claims are handled normally.
+func parseOIDCEssentialClaims(raw string) (map[string]bool, error) {
+	required := make(map[string]bool)
+	if raw == "" {
+		return required, nil
+	}
+	if len(raw) > 16*1024 {
+		return nil, errors.New("claims request is too large")
+	}
+	var request map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &request); err != nil || request == nil {
+		return nil, errors.New("claims must be a JSON object")
+	}
+	var idToken map[string]json.RawMessage
+	if value, exists := request["id_token"]; exists {
+		if err := json.Unmarshal(value, &idToken); err != nil || idToken == nil {
+			return nil, errors.New("claims.id_token must be an object")
+		}
+	}
+	for name, rawClaim := range idToken {
+		var options map[string]interface{}
+		if err := json.Unmarshal(rawClaim, &options); err != nil || options == nil {
+			return nil, errors.New("invalid ID Token claim request: " + name)
+		}
+		essential, _ := options["essential"].(bool)
+		if essential {
+			if name != "acr" && name != "amr" && name != "auth_time" {
+				return nil, errors.New("unsupported essential ID Token claim: " + name)
+			}
+			required[name] = true
+		}
+	}
+	return required, nil
+}
+
+func oidcSessionSatisfiesACR(session *GatewaySession, requested []string) bool {
+	if len(requested) == 0 {
+		return true
+	}
+	if session == nil || session.AuthContext == "" {
+		return false
+	}
+	for _, acr := range requested {
+		if acr == session.AuthContext {
+			return true
+		}
+	}
+	return false
+}
+
+func oidcSessionSatisfiesEssentialClaims(session *GatewaySession, required map[string]bool) bool {
+	if len(required) == 0 {
+		return true
+	}
+	if session == nil {
+		return false
+	}
+	for name := range required {
+		switch name {
+		case "acr":
+			if session.AuthContext == "" { return false }
+		case "amr":
+			if len(session.AuthMethods) == 0 { return false }
+		case "auth_time":
+			if session.AuthTime <= 0 { return false }
+		}
+	}
+	return true
+}
+
+// redirectOIDCError returns authorization errors only to an already validated
+// redirect URI, preserving state so the client can correlate the response.
+func redirectOIDCError(w http.ResponseWriter, r *http.Request, redirectURI, state, code, description string) {
+	callback, err := url.Parse(redirectURI)
+	if err != nil {
+		http.Error(w, "invalid registered redirect URI", http.StatusInternalServerError)
+		return
+	}
+	values := callback.Query()
+	values.Set("error", code)
+	values.Set("error_description", description)
+	values.Set("state", state)
+	callback.RawQuery = values.Encode()
+	http.Redirect(w, r, callback.String(), http.StatusFound)
 }
 
 func validOIDCCodeChallenge(challenge string) bool {
