@@ -651,3 +651,40 @@ func TestOIDCClaimScopeFiltering(t *testing.T) {
 		t.Fatal("unknown scope should be rejected")
 	}
 }
+
+
+func TestParseOIDCACRClaimRequest(t *testing.T) {
+	tests := []struct {
+		name string
+		raw string
+		want []string
+		wantErr bool
+	}{
+		{name: "single ACR value", raw: `{"id_token":{"acr":{"value":"urn:celjim:auth:phishing-resistant"}}}`, want: []string{"urn:celjim:auth:phishing-resistant"}},
+		{name: "multiple ACR values", raw: `{"id_token":{"acr":{"values":["urn:celjim:auth:password","urn:celjim:auth:multi-factor"]}}}`, want: []string{"urn:celjim:auth:password", "urn:celjim:auth:multi-factor"}},
+		{name: "empty request", raw: `{}`},
+		{name: "reject both value forms", raw: `{"id_token":{"acr":{"value":"a","values":["b"]}}}`, wantErr: true},
+		{name: "reject empty values", raw: `{"id_token":{"acr":{"values":[]}}}`, wantErr: true},
+		{name: "reject unsupported UserInfo claims", raw: `{"userinfo":{"email":{"essential":true}}}`, wantErr: true},
+		{name: "reject unsupported ID Token claim", raw: `{"id_token":{"email":{"essential":false}}}`, wantErr: true},
+		{name: "reject value constraint on amr", raw: `{"id_token":{"amr":{"value":"pwd"}}}`, wantErr: true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got, err := parseOIDCACRClaimRequest(test.raw)
+			if (err != nil) != test.wantErr {
+				t.Fatalf("parseOIDCACRClaimRequest() error = %v, wantErr %v", err, test.wantErr)
+			}
+			if err == nil {
+				if len(got) != len(test.want) {
+					t.Fatalf("parseOIDCACRClaimRequest() = %#v, want %#v", got, test.want)
+				}
+				for i := range got {
+					if got[i] != test.want[i] {
+						t.Fatalf("parseOIDCACRClaimRequest() = %#v, want %#v", got, test.want)
+					}
+				}
+			}
+		})
+	}
+}
