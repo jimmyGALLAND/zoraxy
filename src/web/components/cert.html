@@ -271,6 +271,17 @@
             $(btn).addClass("disabled").html('<i class="ui loading spinner icon"></i>');
         }
 
+        // Some legacy certificate records may not expose a filename. The ACME
+        // endpoint requires one, so fall back to the primary domain.
+        filename = (filename || domain || "").trim().replace(/\\*/g, "_");
+        if (!filename) {
+            msgbox("Cannot renew this certificate: its filename and domain are both empty.", false, 6000);
+            if (btn != undefined) {
+                $(btn).removeClass("disabled").html(buttonOriginalHTML);
+            }
+            return;
+        }
+
         var params = new URLSearchParams({
             domains: domain,
             filename: filename
