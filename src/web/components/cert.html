@@ -239,13 +239,18 @@
         });
     }
 
+    // Semantic UI treats an empty option value as a placeholder, not as a
+    // selectable item. Use a dedicated value for the built-in default cert.
+    var ZORAXY_DEFAULT_CERTIFICATE_VALUE = "__zoraxy_default_certificate__";
+
     function renderFallbackCertificateSelector(certificates) {
         var selector = $("#fallbackCertificateSelect");
-        var selectedFilename = "";
         var selected = certificates.find(function(entry){ return entry.IsFallback; });
-        if (selected) { selectedFilename = selected.Filename; }
+        var selectedValue = selected ? selected.Filename : ZORAXY_DEFAULT_CERTIFICATE_VALUE;
 
-        selector.empty().append($("<option>").val("").text("Zoraxy default certificate"));
+        selector.empty().append(
+            $("<option>").val(ZORAXY_DEFAULT_CERTIFICATE_VALUE).text("Zoraxy default certificate")
+        );
         certificates.forEach(function(entry) {
             var domains = [entry.Domain].concat(entry.AliasDomains || []).filter(Boolean);
             var label = domains.join(" · ") || entry.Filename;
@@ -254,7 +259,7 @@
 
         fallbackDropdownUpdating = true;
         selector.dropdown("refresh");
-        selector.dropdown("set selected", selectedFilename);
+        selector.dropdown("set selected", selectedValue);
         fallbackDropdownUpdating = false;
     }
 
@@ -491,7 +496,9 @@
     $("#fallbackCertificateSelect").dropdown({
         onChange: function(value) {
             if (!fallbackDropdownUpdating) {
-                setSelectedCertAsFallbackCertificate(value);
+                setSelectedCertAsFallbackCertificate(
+                    value === ZORAXY_DEFAULT_CERTIFICATE_VALUE ? "" : value
+                );
             }
         }
     });
