@@ -622,11 +622,11 @@ func (p *oidcProvider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "user no longer exists", http.StatusUnauthorized)
 		return
 	}
-	if maxAge >= 0 && (gatewaySession.AuthTime <= 0 || gatewaySession.AuthTime > time.Now().Unix()+60 || time.Now().Unix()-gatewaySession.AuthTime >= maxAge) {
+	if maxAge >= 0 && (gatewaySession.AuthTime <= 0 || gatewaySession.AuthTime > time.Now().Unix()+60 || time.Now().Unix()-gatewaySession.AuthTime > maxAge) {
 		if prompt == "none" {
 			redirectOIDCError(w, r, redirectURI, q.Get("state"), "login_required", "authentication is older than max_age")
 		} else {
-			redirectOIDCLogin(w, r, p.router, true, false)
+			redirectOIDCLogin(w, r, p.router, true, true)
 		}
 		return
 	}
@@ -1073,8 +1073,23 @@ func parseOIDCACRClaimRequest(raw string) ([]string, error) {
 		}
 	}
 	for name, rawClaim := range idToken {
-		if name != "acr" { continue }
 		if strings.TrimSpace(string(rawClaim)) == "null" { continue }
+		if name != "acr" && name != "amr" && name != "auth_time" {
+			return nil, errors.New("ID Token claim is not supported: " + name)
+		}
+		if name != "acr" {
+			var options map[string]json.RawMessage
+			if err := json.Unmarshal(rawClaim, &options); err != nil || options == nil {
+				return nil, errors.New("invalid ID Token claim request: " + name)
+			}
+			if _, hasValue := options["value"]; hasValue {
+				return nil, errors.New("value constraints are only supported for claims.id_token.acr")
+			}
+			if _, hasValues := options["values"]; hasValues {
+				return nil, errors.New("values constraints are only supported for claims.id_token.acr")
+			}
+			continue
+		}
 		var options map[string]json.RawMessage
 		if err := json.Unmarshal(rawClaim, &options); err != nil || options == nil {
 			return nil, errors.New("claims.id_token.acr must be an object")
