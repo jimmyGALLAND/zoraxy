@@ -741,7 +741,7 @@ func (p *oidcProvider) handleToken(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for name, raw := range user.OIDCCustomClaims {
-		if _, reserved := range reservedOIDCCustomClaims[name]; reserved || !oidcClaimAllowedByScope(name, code.Scope) {
+		if _, reserved := reservedOIDCCustomClaims[name]; reserved || !oidcClaimAllowedByScope(name, code.Scope) {
 			continue
 		}
 		var value interface{}
