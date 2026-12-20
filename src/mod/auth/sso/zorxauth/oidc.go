@@ -542,11 +542,49 @@ func (p *oidcProvider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "invalid claims authorization parameter", http.StatusBadRequest)
 		return
 	}
+	requestedClaimACR, claimsErr := parseOIDCACRClaimRequest(q.Get("claims"))
+	if claimsErr != nil {
+		http.Error(w, "unsupported claims authorization parameter: "+claimsErr.Error(), http.StatusBadRequest)
+		return
+	}
+	if len(requestedClaimACR) > 0 && len(requestedACR) > 0 {
+		matched := false
+		for _, acr := range requestedACR {
+			for _, claimACR := range requestedClaimACR {
+				if acr == claimACR { matched = true }
+			}
+		}
+		if !matched {
+			redirectOIDCError(w, r, redirectURI, q.Get("state"), "access_denied", "acr_values conflicts with claims.id_token.acr")
+			return
+		}
+	}
+	prompt := ""
+	if promptValues, exists := q["prompt"]; exists {
+		if len(promptValues) != 1 {
+			http.Error(w, "duplicated prompt authorization parameter", http.StatusBadRequest)
+			return
+		}
+		prompt = strings.TrimSpace(promptValues[0])
+		promptParts := strings.Fields(prompt)
+		if len(promptParts) == 0 || len(promptParts) > 1 || (promptParts[0] != "none" && promptParts[0] != "login") {
+			http.Error(w, "unsupported prompt authorization parameter", http.StatusBadRequest)
+			return
+		}
+	}
 	if p.router.OIDCIssuer() == "" {
 		http.Error(w, "OIDC issuer is not configured", http.StatusServiceUnavailable)
 		return
 	}
 	authenticated, username := p.router.RequestIsAuthenticatedInSSO(w, r)
+	if prompt == "none" && !authenticated {
+		redirectOIDCError(w, r, redirectURI, q.Get("state"), "login_required", "user is not authenticated")
+		return
+	}
+	if prompt == "login" {
+		redirectOIDCLogin(w, r, p.router, true, true)
+		return
+	}
 	if !authenticated {
 		loginURL := "/?redirect=" + url.QueryEscape(absoluteRequestURL(r))
 		http.Redirect(w, r, loginURL, http.StatusSeeOther)
@@ -585,10 +623,14 @@ func (p *oidcProvider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if maxAge >= 0 && (gatewaySession.AuthTime <= 0 || gatewaySession.AuthTime > time.Now().Unix()+60 || time.Now().Unix()-gatewaySession.AuthTime >= maxAge) {
-		redirectOIDCError(w, r, redirectURI, q.Get("state"), "login_required", "authentication is older than max_age")
+		if prompt == "none" {
+			redirectOIDCError(w, r, redirectURI, q.Get("state"), "login_required", "authentication is older than max_age")
+		} else {
+			redirectOIDCLogin(w, r, p.router, true, false)
+		}
 		return
 	}
-	if !oidcSessionSatisfiesACR(gatewaySession, requestedACR) {
+	if !oidcSessionSatisfiesACR(gatewaySession, requestedACR) || !oidcSessionSatisfiesACR(gatewaySession, requestedClaimACR) {
 		redirectOIDCError(w, r, redirectURI, q.Get("state"), "access_denied", "requested authentication context is not satisfied")
 		return
 	}
@@ -983,6 +1025,84 @@ func validOIDCAccessTokenClaims(claims map[string]interface{}, expectedClientID 
 
 // parseOIDCEssentialClaims extracts essential ID Token claims from the
 // standard OIDC claims request object. Optional claims are handled normally.
+// redirectOIDCLogin clears the current gateway session and starts a fresh
+// interactive login. OIDC-only forcing parameters are removed from the internal
+// continuation URL so the completed login does not immediately trigger itself.
+func redirectOIDCLogin(w http.ResponseWriter, r *http.Request, router *AuthRouter, clearSession, removeMaxAge bool) {
+	if clearSession {
+		if cookie, err := r.Cookie(router.Options.CookieName); err == nil && cookie.Value != "" {
+			router.removeGatewaySession(cookie.Value)
+			http.SetCookie(w, &http.Cookie{
+				Name: router.Options.CookieName, Value: "", Path: "/", HttpOnly: true,
+				Secure: requestScheme(r) == "https", SameSite: http.SameSiteLaxMode,
+				MaxAge: -1, Expires: time.Unix(1, 0),
+			})
+		}
+	}
+	target := *r.URL
+	values := target.Query()
+	values.Del("prompt")
+	if removeMaxAge { values.Del("max_age") }
+	target.RawQuery = values.Encode()
+	continuation := strings.TrimRight(router.OIDCIssuer(), "/") + target.RequestURI()
+	http.Redirect(w, r, "/?redirect="+url.QueryEscape(continuation), http.StatusSeeOther)
+}
+
+// parseOIDCACRClaimRequest handles the supported value/values constraints for
+// claims.id_token.acr. Unsupported UserInfo claim requests are rejected rather
+// than silently ignored.
+func parseOIDCACRClaimRequest(raw string) ([]string, error) {
+	if raw == "" { return nil, nil }
+	var request map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &request); err != nil || request == nil {
+		return nil, errors.New("claims must be a JSON object")
+	}
+	if value, exists := request["userinfo"]; exists {
+		var userInfo map[string]json.RawMessage
+		if err := json.Unmarshal(value, &userInfo); err != nil || userInfo == nil {
+			return nil, errors.New("claims.userinfo must be an object")
+		}
+		if len(userInfo) > 0 {
+			return nil, errors.New("claims.userinfo is not supported")
+		}
+	}
+	var idToken map[string]json.RawMessage
+	if value, exists := request["id_token"]; exists {
+		if err := json.Unmarshal(value, &idToken); err != nil || idToken == nil {
+			return nil, errors.New("claims.id_token must be an object")
+		}
+	}
+	for name, rawClaim := range idToken {
+		if name != "acr" { continue }
+		if strings.TrimSpace(string(rawClaim)) == "null" { continue }
+		var options map[string]json.RawMessage
+		if err := json.Unmarshal(rawClaim, &options); err != nil || options == nil {
+			return nil, errors.New("claims.id_token.acr must be an object")
+		}
+		if rawValue, exists := options["value"]; exists {
+			var value string
+			if err := json.Unmarshal(rawValue, &value); err != nil || value == "" {
+				return nil, errors.New("claims.id_token.acr.value must be a non-empty string")
+			}
+			if _, hasValues := options["values"]; hasValues {
+				return nil, errors.New("claims.id_token.acr cannot contain both value and values")
+			}
+			return []string{value}, nil
+		}
+		if rawValues, exists := options["values"]; exists {
+			var values []string
+			if err := json.Unmarshal(rawValues, &values); err != nil || len(values) == 0 {
+				return nil, errors.New("claims.id_token.acr.values must be a non-empty string array")
+			}
+			for _, value := range values {
+				if value == "" { return nil, errors.New("claims.id_token.acr.values cannot contain empty values") }
+			}
+			return values, nil
+		}
+	}
+	return nil, nil
+}
+
 func parseOIDCEssentialClaims(raw string) (map[string]bool, error) {
 	required := make(map[string]bool)
 	if raw == "" {
