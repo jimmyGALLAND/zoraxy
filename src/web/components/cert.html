@@ -239,13 +239,18 @@
         });
     }
 
+    // Semantic UI treats an empty option value as a placeholder, not as a
+    // selectable item. Use a dedicated value for the built-in default cert.
+    var ZORAXY_DEFAULT_CERTIFICATE_VALUE = "__zoraxy_default_certificate__";
+
     function renderFallbackCertificateSelector(certificates) {
         var selector = $("#fallbackCertificateSelect");
-        var selectedFilename = "";
         var selected = certificates.find(function(entry){ return entry.IsFallback; });
-        if (selected) { selectedFilename = selected.Filename; }
+        var selectedValue = selected ? selected.Filename : ZORAXY_DEFAULT_CERTIFICATE_VALUE;
 
-        selector.empty().append($("<option>").val("").text("Zoraxy default certificate"));
+        selector.empty().append(
+            $("<option>").val(ZORAXY_DEFAULT_CERTIFICATE_VALUE).text("Zoraxy default certificate")
+        );
         certificates.forEach(function(entry) {
             var domains = [entry.Domain].concat(entry.AliasDomains || []).filter(Boolean);
             var label = domains.join(" · ") || entry.Filename;
@@ -254,7 +259,7 @@
 
         fallbackDropdownUpdating = true;
         selector.dropdown("refresh");
-        selector.dropdown("set selected", selectedFilename);
+        selector.dropdown("set selected", selectedValue);
         fallbackDropdownUpdating = false;
     }
 
@@ -269,6 +274,17 @@
         if (btn != undefined) {
             buttonOriginalHTML = $(btn).html();
             $(btn).addClass("disabled").html('<i class="ui loading spinner icon"></i>');
+        }
+
+        // Some legacy certificate records may not expose a filename. The ACME
+        // endpoint requires one, so fall back to the primary domain.
+        filename = (filename || domain || "").trim().replace(/\*/g, "_");
+        if (!filename) {
+            msgbox("Cannot renew this certificate: its filename and domain are both empty.", false, 6000);
+            if (btn != undefined) {
+                $(btn).removeClass("disabled").html(buttonOriginalHTML);
+            }
+            return;
         }
 
         var params = new URLSearchParams({
@@ -480,7 +496,9 @@
     $("#fallbackCertificateSelect").dropdown({
         onChange: function(value) {
             if (!fallbackDropdownUpdating) {
-                setSelectedCertAsFallbackCertificate(value);
+                setSelectedCertAsFallbackCertificate(
+                    value === ZORAXY_DEFAULT_CERTIFICATE_VALUE ? "" : value
+                );
             }
         }
     });
