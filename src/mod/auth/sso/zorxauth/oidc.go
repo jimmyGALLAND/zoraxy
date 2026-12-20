@@ -377,7 +377,7 @@ func (p *oidcProvider) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 		"token_endpoint": issuer + "/oidc/token", "userinfo_endpoint": issuer + "/oidc/userinfo",
 		"jwks_uri": issuer + "/oidc/jwks", "end_session_endpoint": issuer + "/oidc/logout", "response_types_supported": []string{"code"},
 		"subject_types_supported": []string{"public"}, "id_token_signing_alg_values_supported": []string{"RS256"},
-		"scopes_supported": []string{"openid", "profile", "email", "phone"},
+		"scopes_supported": []string{"openid", "profile", "email", "phone", "address"},
 		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post"},
 		"code_challenge_methods_supported": []string{"S256"},
 		"grant_types_supported": []string{"authorization_code"},
@@ -741,7 +741,7 @@ func (p *oidcProvider) handleToken(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for name, raw := range user.OIDCCustomClaims {
-		if _, reserved := reservedOIDCCustomClaims[name]; reserved {
+		if _, reserved := range reservedOIDCCustomClaims[name]; reserved || !oidcClaimAllowedByScope(name, code.Scope) {
 			continue
 		}
 		var value interface{}
@@ -859,7 +859,7 @@ func (p *oidcProvider) handleUserInfo(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	for name, raw := range user.OIDCCustomClaims {
-		if _, reserved := reservedOIDCCustomClaims[name]; reserved {
+		if _, reserved := reservedOIDCCustomClaims[name]; reserved || !oidcClaimAllowedByScope(name, scope) {
 			continue
 		}
 		var value interface{}
@@ -977,6 +977,25 @@ func stableOIDCSubject(user *User) string {
 	return user.ID
 }
 
+// oidcClaimAllowedByScope prevents standard profile claims from leaking when
+// the relying party did not request the corresponding OIDC scope. Non-standard
+// custom claims retain the existing explicit per-user configuration behavior.
+func oidcClaimAllowedByScope(name, scope string) bool {
+	if isStandardOIDCUserClaim(name) {
+		switch name {
+		case "email_verified", "email":
+			return hasOIDCScope(scope, "email")
+		case "phone_number", "phone_number_verified":
+			return hasOIDCScope(scope, "phone")
+		case "address":
+			return hasOIDCScope(scope, "address")
+		default:
+			return hasOIDCScope(scope, "profile")
+		}
+	}
+	return true
+}
+
 func validOIDCScope(scope string) bool {
 	scopes := strings.Fields(scope)
 	if len(scopes) == 0 || !hasOIDCScope(scope, "openid") {
@@ -984,7 +1003,7 @@ func validOIDCScope(scope string) bool {
 	}
 	seen := make(map[string]bool, len(scopes))
 	for _, item := range scopes {
-		if item != "openid" && item != "profile" && item != "email" && item != "phone" {
+		if item != "openid" && item != "profile" && item != "email" && item != "phone" && item != "address" {
 			return false
 		}
 		if seen[item] {
