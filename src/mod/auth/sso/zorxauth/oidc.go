@@ -377,7 +377,7 @@ func (p *oidcProvider) handleDiscovery(w http.ResponseWriter, r *http.Request) {
 		"token_endpoint": issuer + "/oidc/token", "userinfo_endpoint": issuer + "/oidc/userinfo",
 		"jwks_uri": issuer + "/oidc/jwks", "end_session_endpoint": issuer + "/oidc/logout", "response_types_supported": []string{"code"},
 		"subject_types_supported": []string{"public"}, "id_token_signing_alg_values_supported": []string{"RS256"},
-		"scopes_supported": []string{"openid", "profile", "email"},
+		"scopes_supported": []string{"openid", "profile", "email", "phone"},
 		"token_endpoint_auth_methods_supported": []string{"client_secret_basic", "client_secret_post"},
 		"code_challenge_methods_supported": []string{"S256"},
 		"grant_types_supported": []string{"authorization_code"},
@@ -601,6 +601,19 @@ func oidcEmailVerified(user *User) bool {
 	return json.Unmarshal(raw, &verified) == nil && verified
 }
 
+// oidcPhoneNumberVerified returns the explicitly configured boolean phone_number_verified claim.
+func oidcPhoneNumberVerified(user *User) bool {
+	if user == nil {
+		return false
+	}
+	raw, exists := user.OIDCCustomClaims["phone_number_verified"]
+	if !exists {
+		return false
+	}
+	var verified bool
+	return json.Unmarshal(raw, &verified) == nil && verified
+}
+
 func (p *oidcProvider) handleToken(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -718,6 +731,15 @@ func (p *oidcProvider) handleToken(w http.ResponseWriter, r *http.Request) {
 		idClaims["email"] = user.Email
 		idClaims["email_verified"] = oidcEmailVerified(user)
 	}
+	if hasOIDCScope(code.Scope, "phone") {
+		if raw, exists := user.OIDCCustomClaims["phone_number"]; exists {
+			var phoneNumber string
+			if json.Unmarshal(raw, &phoneNumber) == nil && strings.TrimSpace(phoneNumber) != "" {
+				idClaims["phone_number"] = phoneNumber
+				idClaims["phone_number_verified"] = oidcPhoneNumberVerified(user)
+			}
+		}
+	}
 	for name, raw := range user.OIDCCustomClaims {
 		if _, reserved := reservedOIDCCustomClaims[name]; reserved {
 			continue
@@ -826,6 +848,15 @@ func (p *oidcProvider) handleUserInfo(w http.ResponseWriter, r *http.Request) {
 	if hasOIDCScope(scope, "email") && user.Email != "" {
 		response["email"] = user.Email
 		response["email_verified"] = oidcEmailVerified(user)
+	}
+	if hasOIDCScope(scope, "phone") {
+		if raw, exists := user.OIDCCustomClaims["phone_number"]; exists {
+			var phoneNumber string
+			if json.Unmarshal(raw, &phoneNumber) == nil && strings.TrimSpace(phoneNumber) != "" {
+				response["phone_number"] = phoneNumber
+				response["phone_number_verified"] = oidcPhoneNumberVerified(user)
+			}
+		}
 	}
 	for name, raw := range user.OIDCCustomClaims {
 		if _, reserved := reservedOIDCCustomClaims[name]; reserved {
@@ -953,7 +984,7 @@ func validOIDCScope(scope string) bool {
 	}
 	seen := make(map[string]bool, len(scopes))
 	for _, item := range scopes {
-		if item != "openid" && item != "profile" && item != "email" {
+		if item != "openid" && item != "profile" && item != "email" && item != "phone" {
 			return false
 		}
 		if seen[item] {
