@@ -545,9 +545,12 @@ func (gs *GatewayServer) handlePasskeyAuthComplete(w http.ResponseWriter, r *htt
 	sessionToken := gs.router.generateSessionToken()
 	expiryTime := time.Now().Add(time.Duration(cookieDuration) * time.Second)
 	gs.router.storeGatewaySession(sessionToken, &GatewaySession{
-		Username: foundUser.Username,
-		UserID:   foundUser.ID,
-		Expiry:   expiryTime,
+		Username:    foundUser.Username,
+		UserID:      foundUser.ID,
+		Expiry:      expiryTime,
+		AuthMethods: []string{"webauthn"},
+		AuthContext: oidcACRPhishingResistant,
+		AuthTime:    time.Now().Unix(),
 	})
 	time.AfterFunc(time.Duration(cookieDuration)*time.Second, func() {
 		gs.router.removeGatewaySession(sessionToken)
