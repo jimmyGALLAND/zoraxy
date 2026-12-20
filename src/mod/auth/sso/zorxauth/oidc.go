@@ -580,7 +580,7 @@ func (p *oidcProvider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "user no longer exists", http.StatusUnauthorized)
 		return
 	}
-	if maxAge >= 0 && (gatewaySession.AuthTime <= 0 || time.Now().Unix()-gatewaySession.AuthTime > maxAge) {
+	if maxAge >= 0 && (gatewaySession.AuthTime <= 0 || time.Now().Unix()-gatewaySession.AuthTime >= maxAge) {
 		redirectOIDCError(w, r, redirectURI, q.Get("state"), "login_required", "authentication is older than max_age")
 		return
 	}
