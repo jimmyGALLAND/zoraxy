@@ -622,3 +622,32 @@ func TestOIDCEssentialAuthenticationClaims(t *testing.T) {
 		t.Fatal("expected missing amr to fail essential claim request")
 	}
 }
+
+func TestOIDCClaimScopeFiltering(t *testing.T) {
+	tests := []struct {
+		claim string
+		scope string
+		want  bool
+	}{
+		{"name", "openid profile", true},
+		{"name", "openid email", false},
+		{"email_verified", "openid email", true},
+		{"email_verified", "openid profile", false},
+		{"phone_number", "openid phone", true},
+		{"phone_number_verified", "openid email", false},
+		{"address", "openid address", true},
+		{"address", "openid profile", false},
+		{"my_custom_claim", "openid", true},
+	}
+	for _, test := range tests {
+		if got := oidcClaimAllowedByScope(test.claim, test.scope); got != test.want {
+			t.Errorf("oidcClaimAllowedByScope(%q, %q) = %t, want %t", test.claim, test.scope, got, test.want)
+		}
+	}
+	if !validOIDCScope("openid address") {
+		t.Fatal("address scope should be accepted")
+	}
+	if validOIDCScope("openid unknown") {
+		t.Fatal("unknown scope should be rejected")
+	}
+}
