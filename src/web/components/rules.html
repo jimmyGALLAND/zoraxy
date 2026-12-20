@@ -360,7 +360,7 @@
 
             const params = new URLSearchParams({
                 domains: domain,
-                filename: domain.replace(/\\*/g, "_"),
+                filename: domain.replace(/\*/g, "_"),
                 email: selectedCA.email,
                 ca: selectedCA.type || "",
                 caURL: selectedCA.url || "",
