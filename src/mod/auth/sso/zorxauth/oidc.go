@@ -29,6 +29,10 @@ const (
 	oidcIssuerOption = "oidc_issuer"
 	oidcCodeLifetime = 2 * time.Minute
 	oidcTokenLifetime = time.Hour
+
+	// Keep the phishing-resistant ACR value aligned with WebSSH's configured
+	// OIDC_PHISHING_RESISTANT_ACR_VALUES.
+	oidcACRPhishingResistant = "urn:celjim:auth:phishing-resistant"
 )
 
 type OIDCClient struct {
@@ -48,6 +52,9 @@ type oidcAuthorizationCode struct {
 	Scope               string
 	CodeChallenge       string
 	CodeChallengeMethod string
+	AuthMethods         []string
+	AuthContext         string
+	AuthTime            int64
 	ExpiresAt           time.Time
 }
 
@@ -565,7 +572,11 @@ func (p *oidcProvider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	p.codes.Store(code, &oidcAuthorizationCode{
 		ClientID: client.ID, Username: user.Username, RedirectURI: redirectURI, Nonce: q.Get("nonce"),
 		Scope: q.Get("scope"), CodeChallenge: q.Get("code_challenge"),
-		CodeChallengeMethod: q.Get("code_challenge_method"), ExpiresAt: time.Now().Add(oidcCodeLifetime),
+		CodeChallengeMethod: q.Get("code_challenge_method"),
+		AuthMethods: append([]string(nil), gatewaySession.AuthMethods...),
+		AuthContext: gatewaySession.AuthContext,
+		AuthTime: gatewaySession.AuthTime,
+		ExpiresAt: time.Now().Add(oidcCodeLifetime),
 	})
 	time.AfterFunc(oidcCodeLifetime, func() { p.codes.Delete(code) })
 	callback, _ := url.Parse(redirectURI)
@@ -676,6 +687,15 @@ func (p *oidcProvider) handleToken(w http.ResponseWriter, r *http.Request) {
 	}
 	if code.Nonce != "" {
 		idClaims["nonce"] = code.Nonce
+	}
+	if len(code.AuthMethods) > 0 {
+		idClaims["amr"] = append([]string(nil), code.AuthMethods...)
+	}
+	if code.AuthContext != "" {
+		idClaims["acr"] = code.AuthContext
+	}
+	if code.AuthTime > 0 {
+		idClaims["auth_time"] = code.AuthTime
 	}
 	if hasOIDCScope(code.Scope, "profile") {
 		idClaims["preferred_username"] = user.Username
