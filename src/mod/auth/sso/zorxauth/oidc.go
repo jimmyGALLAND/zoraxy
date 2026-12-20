@@ -516,6 +516,27 @@ func (p *oidcProvider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "state is required", http.StatusBadRequest)
 		return
 	}
+	for _, name := range []string{"acr_values", "max_age", "claims"} {
+		if values, exists := q[name]; exists && len(values) != 1 {
+			http.Error(w, "duplicated authorization parameter: "+name, http.StatusBadRequest)
+			return
+		}
+	}
+	requestedACR := strings.Fields(q.Get("acr_values"))
+	maxAge := int64(-1)
+	if rawMaxAge, exists := q["max_age"]; exists {
+		parsed, parseErr := strconv.ParseInt(rawMaxAge[0], 10, 64)
+		if parseErr != nil || parsed < 0 {
+			http.Error(w, "invalid max_age authorization parameter", http.StatusBadRequest)
+			return
+		}
+		maxAge = parsed
+	}
+	essentialClaims, claimsErr := parseOIDCEssentialClaims(q.Get("claims"))
+	if claimsErr != nil {
+		http.Error(w, "invalid claims authorization parameter", http.StatusBadRequest)
+		return
+	}
 	if p.router.OIDCIssuer() == "" {
 		http.Error(w, "OIDC issuer is not configured", http.StatusServiceUnavailable)
 		return
@@ -556,6 +577,18 @@ func (p *oidcProvider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 	}
 	if _, userErr := p.router.getUserByUsername(username); userErr != nil {
 		http.Error(w, "user no longer exists", http.StatusUnauthorized)
+		return
+	}
+	if maxAge >= 0 && (gatewaySession.AuthTime <= 0 || time.Now().Unix()-gatewaySession.AuthTime > maxAge) {
+		redirectOIDCError(w, r, redirectURI, q.Get("state"), "login_required", "authentication is older than max_age")
+		return
+	}
+	if !oidcSessionSatisfiesACR(gatewaySession, requestedACR) {
+		redirectOIDCError(w, r, redirectURI, q.Get("state"), "access_denied", "requested authentication context is not satisfied")
+		return
+	}
+	if !oidcSessionSatisfiesEssentialClaims(gatewaySession, essentialClaims) {
+		redirectOIDCError(w, r, redirectURI, q.Get("state"), "access_denied", "requested essential authentication claim is not available")
 		return
 	}
 	if client.ProxyDomain != "" && !p.router.ValidateUserAccessToHost(username, client.ProxyDomain) {
