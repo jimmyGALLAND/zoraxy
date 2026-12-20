@@ -79,6 +79,20 @@ func (gs *GatewayServer) handleUserPortalAPI(w http.ResponseWriter, r *http.Requ
 	}
 }
 
+// fullNameFromOIDCClaims returns the standard OIDC "name" claim when configured.
+// The value is stored as JSON in OIDCCustomClaims.
+func fullNameFromOIDCClaims(claims map[string]json.RawMessage) string {
+	rawName, ok := claims["name"]
+	if !ok {
+		return ""
+	}
+	var fullName string
+	if err := json.Unmarshal(rawName, &fullName); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(fullName)
+}
+
 // handleUserInfo returns the current user's non-sensitive profile.
 func (gs *GatewayServer) handleUserInfo(w http.ResponseWriter, r *http.Request, username string) {
 	if r.Method != http.MethodGet {
@@ -94,6 +108,7 @@ func (gs *GatewayServer) handleUserInfo(w http.ResponseWriter, r *http.Request, 
 
 	js, _ := json.Marshal(map[string]interface{}{
 		"username":     u.Username,
+		"full_name":    fullNameFromOIDCClaims(u.OIDCCustomClaims),
 		"email":        u.Email,
 		"enable2fa":    u.Enable2FA,
 		"passkeyCount": len(u.PasskeyCredentials),
