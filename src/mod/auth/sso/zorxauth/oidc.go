@@ -565,9 +565,9 @@ func (p *oidcProvider) handleAuthorize(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "duplicated prompt authorization parameter", http.StatusBadRequest)
 			return
 		}
-		prompt = strings.TrimSpace(promptValues[0])
-		promptParts := strings.Fields(prompt)
-		if len(promptParts) == 0 || len(promptParts) > 1 || (promptParts[0] != "none" && promptParts[0] != "login") {
+		var promptErr error
+		prompt, promptErr = normalizeOIDCPrompt(promptValues[0])
+		if promptErr != nil {
 			http.Error(w, "unsupported prompt authorization parameter", http.StatusBadRequest)
 			return
 		}
@@ -1188,6 +1188,39 @@ func oidcSessionSatisfiesEssentialClaims(session *GatewaySession, required map[s
 		}
 	}
 	return true
+}
+
+// normalizeOIDCPrompt accepts the standard OIDC prompt values. This provider
+// has pre-registered, administrator-managed clients and no per-client consent
+// screen, so "consent" is considered covered by client registration. Account
+// selection is implemented as a fresh interactive login because Zoraxy does
+// not maintain a separate account-picker screen.
+func normalizeOIDCPrompt(raw string) (string, error) {
+	parts := strings.Fields(strings.TrimSpace(raw))
+	if len(parts) == 0 {
+		return "", errors.New("empty prompt")
+	}
+	seen := make(map[string]bool, len(parts))
+	for _, part := range parts {
+		if part != "none" && part != "login" && part != "consent" && part != "select_account" {
+			return "", fmt.Errorf("unsupported prompt value: %s", part)
+		}
+		if seen[part] {
+			return "", fmt.Errorf("duplicate prompt value: %s", part)
+		}
+		seen[part] = true
+	}
+	if seen["none"] && len(parts) != 1 {
+		return "", errors.New("prompt none cannot be combined with other values")
+	}
+	if seen["none"] {
+		return "none", nil
+	}
+	if seen["login"] || seen["select_account"] {
+		return "login", nil
+	}
+	// "consent" is satisfied by the administrator's prior client registration.
+	return "", nil
 }
 
 // redirectOIDCError returns authorization errors only to an already validated
