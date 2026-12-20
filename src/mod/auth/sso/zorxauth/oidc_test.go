@@ -579,3 +579,46 @@ func TestNormalizeOIDCRedirectURIs(t *testing.T) {
 		})
 	}
 }
+
+func TestParseOIDCEssentialClaims(t *testing.T) {
+	required, err := parseOIDCEssentialClaims(`{"id_token":{"acr":{"essential":true},"amr":{"essential":true},"auth_time":{"essential":true}}}`)
+	if err != nil {
+		t.Fatalf("parse essential claims: %v", err)
+	}
+	for _, name := range []string{"acr", "amr", "auth_time"} {
+		if !required[name] {
+			t.Errorf("expected %q to be required", name)
+		}
+	}
+	if _, err := parseOIDCEssentialClaims(`{"id_token":{"email":{"essential":true}}}`); err == nil {
+		t.Fatal("expected unsupported essential claim to be rejected")
+	}
+	if _, err := parseOIDCEssentialClaims(`{"id_token":[]}`); err == nil {
+		t.Fatal("expected malformed ID Token claim request to be rejected")
+	}
+}
+
+func TestOIDCSessionSatisfiesACR(t *testing.T) {
+	session := &GatewaySession{AuthContext: "urn:celjim:auth:multi-factor"}
+	if !oidcSessionSatisfiesACR(session, []string{"urn:celjim:auth:password", "urn:celjim:auth:multi-factor"}) {
+		t.Fatal("expected one matching requested ACR to be accepted")
+	}
+	if oidcSessionSatisfiesACR(session, []string{"urn:celjim:auth:phishing-resistant"}) {
+		t.Fatal("unexpectedly accepted an ACR not established by the session")
+	}
+	if oidcSessionSatisfiesACR(nil, []string{"urn:celjim:auth:password"}) {
+		t.Fatal("unexpectedly accepted a missing session")
+	}
+}
+
+func TestOIDCEssentialAuthenticationClaims(t *testing.T) {
+	session := &GatewaySession{AuthContext: "urn:celjim:auth:password", AuthMethods: []string{"pwd"}, AuthTime: time.Now().Unix()}
+	required := map[string]bool{"acr": true, "amr": true, "auth_time": true}
+	if !oidcSessionSatisfiesEssentialClaims(session, required) {
+		t.Fatal("expected complete authentication claims to satisfy request")
+	}
+	session.AuthMethods = nil
+	if oidcSessionSatisfiesEssentialClaims(session, required) {
+		t.Fatal("expected missing amr to fail essential claim request")
+	}
+}
