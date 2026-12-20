@@ -93,6 +93,9 @@ type GatewaySession struct {
 	UserID     string
 	Expiry     time.Time
 	RememberMe bool // Whether the user selected "Remember Me" when the gateway session was created
+	AuthMethods []string // Authentication methods actually completed for this session
+	AuthContext string   // Authentication assurance class established for this session
+	AuthTime    int64    // Unix timestamp when the user last actively authenticated
 }
 
 // ValidationCodeSession is what a one-time SSO callback validation code maps to
