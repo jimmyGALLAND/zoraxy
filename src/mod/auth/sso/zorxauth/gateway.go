@@ -501,10 +501,13 @@ func (gs *GatewayServer) handleLogin(w http.ResponseWriter, r *http.Request) {
 	sessionToken := gs.router.generateSessionToken()
 	expiryTime := time.Now().Add(time.Duration(cookieDuration) * time.Second)
 	gatewaySession := &GatewaySession{
-		Username:   u.Username,
-		UserID:     u.ID,
-		Expiry:     expiryTime,
-		RememberMe: rememberMe,
+		Username:    u.Username,
+		UserID:      u.ID,
+		Expiry:      expiryTime,
+		RememberMe:  rememberMe,
+		AuthMethods: []string{"pwd"},
+		AuthContext: "urn:celjim:auth:password",
+		AuthTime:    time.Now().Unix(),
 	}
 	gs.router.storeGatewaySession(sessionToken, gatewaySession)
 
@@ -753,10 +756,13 @@ func (gs *GatewayServer) handleTOTPVerify(w http.ResponseWriter, r *http.Request
 	sessionToken := gs.router.generateSessionToken()
 	expiryTime := time.Now().Add(time.Duration(cookieDuration) * time.Second)
 	gs.router.storeGatewaySession(sessionToken, &GatewaySession{
-		Username:   u.Username,
-		UserID:     u.ID,
-		Expiry:     expiryTime,
-		RememberMe: pending.RememberMe,
+		Username:    u.Username,
+		UserID:      u.ID,
+		Expiry:      expiryTime,
+		RememberMe:  pending.RememberMe,
+		AuthMethods: []string{"pwd", "otp"},
+		AuthContext: "urn:celjim:auth:multi-factor",
+		AuthTime:    time.Now().Unix(),
 	})
 	time.AfterFunc(time.Duration(cookieDuration)*time.Second, func() {
 		gs.router.removeGatewaySession(sessionToken)
